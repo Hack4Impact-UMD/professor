@@ -7,6 +7,8 @@ import (
 	"os/exec"
 )
 
+const sandboxBin = "/usr/local/gcp/bin/sandbox"
+
 type CloudRunSandbox struct {
 	Name   string
 	Dir    string
@@ -69,7 +71,7 @@ func NewCloudRun(name string, dir string, mounts []MountPoint, netAccess bool) C
 
 func (s *CloudRunSandbox) Start(ctx context.Context) error {
 	args := buildStartArgs(s)
-	out, err := exec.CommandContext(ctx, "sandbox", args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, sandboxBin, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("sandbox start (%s): %w: %s", s.Name, err, out)
 	}
@@ -79,9 +81,9 @@ func (s *CloudRunSandbox) Start(ctx context.Context) error {
 
 func (s *CloudRunSandbox) execCommand(ctx context.Context, cmd *SandboxCommand) *exec.Cmd {
 	execID := newExecID()
-	c := exec.CommandContext(ctx, "sandbox", buildExecArgs(s, cmd, execID)...)
+	c := exec.CommandContext(ctx, sandboxBin, buildExecArgs(s, cmd, execID)...)
 	killTreeOnCancel(c, func(ctx context.Context) *exec.Cmd {
-		return exec.CommandContext(ctx, "sandbox", buildExecArgs(s, &SandboxCommand{Args: killExecArgs(execID)}, "")...)
+		return exec.CommandContext(ctx, sandboxBin, buildExecArgs(s, &SandboxCommand{Args: killExecArgs(execID)}, "")...)
 	})
 	return c
 }
@@ -95,7 +97,7 @@ func (s *CloudRunSandbox) ExecPipe(ctx context.Context, cmd *SandboxCommand) (st
 }
 
 func (s *CloudRunSandbox) Destroy(ctx context.Context) error {
-	out, err := exec.CommandContext(ctx, "sandbox", "delete", "--force", s.Name).CombinedOutput()
+	out, err := exec.CommandContext(ctx, sandboxBin, "delete", "--force", s.Name).CombinedOutput()
 
 	if err != nil {
 		return fmt.Errorf("sandbox destory (%s): %w: %s", s.Name, err, out)
