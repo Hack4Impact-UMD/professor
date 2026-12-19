@@ -19,13 +19,6 @@ import (
 )
 
 type cloneResult struct {
-	// AssessmentDir and TestDir are deliberately created under separate temp
-	// roots (not siblings under a shared parent). Untrusted assessment code runs
-	// during `pnpm install`/`vite build`; keeping the trusted test tree out of a
-	// predictable sibling path removes the naive `../tests` traversal that would
-	// let that code overwrite spec files or playwright.config.ts to forge grades.
-	// The assessment is only ever exposed to the tests as static files over HTTP,
-	// never imported into the test process.
 	AssessmentDir string
 	TestDir       string
 }
@@ -92,44 +85,84 @@ func cloneRepos(ctx context.Context, sb sandbox.Sandbox, jobId string, assessmen
 	return result, nil
 }
 
-func RunGradingJobLocal(jobId string, assessmentRepoDir string, testRepoDir string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
+func RunGradingJobLocal(ctx context.Context, jobId string, assessmentRepoDir string, testRepoDir string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
 	reporter.OnGradeStart(jobId)
-	return grade(jobId, assessmentRepoDir, testRepoDir, reporter, logger)
+	sandboxDir, mount := createSandboxMount()
+	_, noEgress := createDockerSandboxes(jobId, sandboxDir, mount)
+	return grade(ctx, &noEgress, jobId, assessmentRepoDir, testRepoDir, reporter, logger)
 }
 
-func RunGradingJob(ctx context.Context, jobId string, assessmentRepoPath string, testRepoPath string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
-	logger.Info("running grading job", "jobId", jobId)
-	reporter.OnGradeStart(jobId)
-
+func createSandboxMount() (string, []sandbox.MountPoint) {
 	sandboxDir := os.TempDir()
 	mount := []sandbox.MountPoint{
-		sandbox.MountPoint{
+		{
 			SourcePath: sandboxDir,
 			DestPath:   sandboxDir,
 			ReadOnly:   false,
 		},
 	}
 
-	var sb sandbox.Sandbox = nil
+	return sandboxDir, mount
+}
+
+func createDockerSandboxes(name string, sandboxDir string, mount []sandbox.MountPoint) (sandbox.DockerSandbox, sandbox.DockerSandbox) {
+	dockerSandboxEgress := sandbox.NewDocker(name+"-egress", "h4i-umd/professor:latest", sandboxDir, mount, true)
+	dockerSandboxNoEgress := sandbox.NewDocker(name+"-no-egress", "h4i-umd/professor:latest", sandboxDir, mount, false)
+	return dockerSandboxEgress, dockerSandboxNoEgress
+}
+
+func createCloudRunSandboxes(name string, sandboxDir string, mount []sandbox.MountPoint) (sandbox.CloudRunSandbox, sandbox.CloudRunSandbox) {
+	crSandboxEgress := sandbox.NewCloudRun(name, sandboxDir, mount, true)
+	crSandboxNoEgress := sandbox.NewCloudRun(name, sandboxDir, mount, false)
+	return crSandboxEgress, crSandboxNoEgress
+}
+
+func createSandboxes(jobId string, sandboxDir string, mount []sandbox.MountPoint, dev bool) (sandbox.Sandbox, sandbox.Sandbox) {
+	var egressSandbox sandbox.Sandbox = nil   // for clone + install
+	var noEgressSandbox sandbox.Sandbox = nil // for build + grade
 	name := fmt.Sprintf("sandbox-%v", jobId)
-	if os.Getenv("DEV") == "true" {
-		dockerSandbox := sandbox.NewDocker(name, "h4i-umd/professor:latest", sandboxDir, mount, false)
-		sb = &dockerSandbox
+
+	if dev {
+		es, nes := createDockerSandboxes(name, sandboxDir, mount)
+		egressSandbox = &es
+		noEgressSandbox = &nes
 	} else {
-		crSandbox := sandbox.NewCloudRun(name, sandboxDir, mount, false)
-		sb = &crSandbox
+		es, nes := createCloudRunSandboxes(name, sandboxDir, mount)
+		egressSandbox = &es
+		noEgressSandbox = &nes
 	}
-	defer sb.Destroy(ctx)
+
+	return egressSandbox, noEgressSandbox
+}
+
+func RunGradingJob(ctx context.Context, jobId string, assessmentRepoPath string, testRepoPath string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
+	logger.Info("running grading job", "jobId", jobId)
+	reporter.OnGradeStart(jobId)
+
+	sandboxDir, mount := createSandboxMount()
+	egressSandbox, noEgressSandbox := createSandboxes(jobId, sandboxDir, mount, os.Getenv("DEV") == "true")
+	defer egressSandbox.Destroy(ctx)
+	defer noEgressSandbox.Destroy(ctx)
 
 	reporter.OnCloneStart(jobId, assessmentRepoPath, testRepoPath)
-	clone, err := cloneRepos(ctx, sb, jobId, assessmentRepoPath, testRepoPath, logger)
+	clone, err := cloneRepos(ctx, egressSandbox, jobId, assessmentRepoPath, testRepoPath, logger)
 	reporter.OnCloneEnd(jobId, assessmentRepoPath, testRepoPath, err)
 	if err != nil {
 		return err
 	}
 	defer clone.cleanup()
 
-	return grade(ctx, sb, jobId, clone.AssessmentDir, clone.TestDir, reporter, logger)
+	logger.Info("installing dependencies", "jobId", jobId)
+	reporter.OnInstallStart(jobId)
+
+	assessmentInstallOut, testInstallOut, err := installDeps(ctx, egressSandbox, clone.AssessmentDir, clone.TestDir, logger)
+	reporter.OnInstallEnd(jobId, fmt.Sprintf("Assessment:\n%s\nTests:\n%s", assessmentInstallOut, testInstallOut), err)
+	if err != nil {
+		return err
+	}
+	logger.Info("dependencies installed", "jobId", jobId)
+
+	return grade(ctx, noEgressSandbox, jobId, clone.AssessmentDir, clone.TestDir, reporter, logger)
 }
 
 func installDeps(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, testDir string, logger *slog.Logger) (string, string, error) {
@@ -154,16 +187,6 @@ func installDeps(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, 
 }
 
 func grade(ctx context.Context, sb sandbox.Sandbox, jobId string, assessmentDir string, testDir string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
-	logger.Info("installing dependencies", "jobId", jobId)
-	reporter.OnInstallStart(jobId)
-
-	assessmentInstallOut, testInstallOut, err := installDeps(ctx, sb, assessmentDir, testDir, logger)
-	reporter.OnInstallEnd(jobId, fmt.Sprintf("Assessment:\n%s\nTests:\n%s", assessmentInstallOut, testInstallOut), err)
-	if err != nil {
-		return err
-	}
-	logger.Info("dependencies installed", "jobId", jobId)
-
 	logger.Info("building assessment", "jobId", jobId)
 	reporter.OnBuildStart(jobId)
 	buildOut, err := builder.BuildAssessment(ctx, sb, assessmentDir, testDir)
