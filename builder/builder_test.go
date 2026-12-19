@@ -78,3 +78,38 @@ func TestInstallDeps_IgnoresScripts(t *testing.T) {
 		t.Fatalf("unexpected error checking marker: %v", err)
 	}
 }
+
+// overlayDir must copy trusted config over the submission's own files.
+func TestOverlayDir(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+
+	// Trusted config to overlay, including a nested file.
+	if err := os.WriteFile(filepath.Join(src, "vite.config.ts"), []byte("clean"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "cfg"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "cfg", "extra.ts"), []byte("nested"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Submission's own (untrusted) config that must be overwritten.
+	if err := os.WriteFile(filepath.Join(dst, "vite.config.ts"), []byte("malicious"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := overlayDir(src, dst); err != nil {
+		t.Fatalf("overlayDir failed: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dst, "vite.config.ts"))
+	if err != nil || string(got) != "clean" {
+		t.Errorf("vite.config.ts = %q (err %v), want %q", got, err, "clean")
+	}
+	nested, err := os.ReadFile(filepath.Join(dst, "cfg", "extra.ts"))
+	if err != nil || string(nested) != "nested" {
+		t.Errorf("cfg/extra.ts = %q (err %v), want %q", nested, err, "nested")
+	}
+}
