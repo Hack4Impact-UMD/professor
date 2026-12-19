@@ -93,6 +93,7 @@ type gradingModel struct {
 	testIndex   map[string]*testEntry // key: suite+"\x00"+rawName
 	frame       int
 	testingDone bool
+	cancelled   bool
 	cancel      func()
 }
 
@@ -241,7 +242,7 @@ func (m gradingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c":
 			m.cancel()
-			m.testingDone = true
+			m.cancelled = true
 			return m, tea.Quit
 		}
 	}
@@ -255,6 +256,7 @@ var (
 	styleDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	styleBold   = lipgloss.NewStyle().Bold(true)
 	styleBanner = lipgloss.NewStyle().Background(lipgloss.Color("2")).Foreground(lipgloss.Color("0")).Bold(true).Padding(0, 1)
+	styleCancel = styleBanner.Background(lipgloss.Color("1"))
 )
 
 func (m gradingModel) View() string {
@@ -332,7 +334,9 @@ func (m gradingModel) View() string {
 		}
 	}
 
-	if m.testingDone {
+	if m.cancelled {
+		sb.WriteString("\n" + styleCancel.Render("Grading Cancelled") + "\n")
+	} else if m.testingDone {
 		var grandEarned, grandTotal int
 		sb.WriteString("\n")
 		sb.WriteString(styleBanner.Render("Grading Finished") + "\n")
