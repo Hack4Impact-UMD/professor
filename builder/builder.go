@@ -52,13 +52,12 @@ func InstallDeps(ctx context.Context, sb sandbox.Sandbox, repoDir string) (strin
 		return out, err
 	}
 
-	tailwindOut, err := ensureTailwind(ctx, sb, repoDir)
-	return out + tailwindOut, err
+	return out, err
 }
 
-func ensureTailwind(ctx context.Context, sb sandbox.Sandbox, repoDir string) (string, error) {
-	return runBuildCommand(ctx, sb, repoDir, util.SandboxedCommandEnv(), "pnpm", "add", "-D", "--ignore-scripts", "tailwindcss", "@tailwindcss/vite")
-}
+//	func ensureTailwind(ctx context.Context, sb sandbox.Sandbox, repoDir string) (string, error) {
+//		return runBuildCommand(ctx, sb, repoDir, util.SandboxedCommandEnv(), "pnpm", "add", "-D", "--ignore-scripts", "tailwindcss", "@tailwindcss/vite")
+//	}
 
 func BuildAssessment(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, testDir string) (string, error) {
 	configNote, err := applyTrustedBuildConfig(assessmentDir, testDir)
