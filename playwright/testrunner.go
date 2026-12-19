@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Hack4Impact-UMD/professor/sandbox"
@@ -36,17 +37,17 @@ func extractTestRepo(ctx context.Context, sb sandbox.Sandbox, testDir string) (T
 
 	cmd := sandbox.SandboxCmd("npm", "run", "extract-tests", "--silent")
 	cmd.Dir = testDir
-	out, err := sb.Exec(ctx, &cmd)
+	out, stderr, err := sb.Exec(ctx, &cmd)
 	if ctx.Err() == context.DeadlineExceeded {
 		return TestRepo{}, fmt.Errorf("extract-tests timed out")
 	}
 	if err != nil {
-		return TestRepo{}, fmt.Errorf("extract-tests: %w", err)
+		return TestRepo{}, fmt.Errorf("extract-tests: %w: %s", err, stderr)
 	}
 	return ParseTestRepo(out)
 }
 
-func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, testDir string, port int, reporter GradingJobReporter, logger *slog.Logger) error {
+func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, sandboxDir string, outputDir string, jobId string, testDir string, port int, reporter GradingJobReporter, logger *slog.Logger) error {
 	repo, err := extractTestRepo(ctx, sb, testDir)
 	if err != nil {
 		logger.Error("failed to extract test repo", "jobId", jobId, "err", err)
@@ -54,7 +55,7 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, t
 		return err
 	}
 
-	reporterFile, err := os.CreateTemp("", "pw-reporter-*.ts")
+	reporterFile, err := os.CreateTemp(sandboxDir, "pw-reporter-*.ts")
 	if err != nil {
 		reporter.OnTestingStart(jobId, repo, err)
 		return err
@@ -67,18 +68,12 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, t
 	}
 	reporterFile.Close()
 
-	// Keeps test-results/ out of the test repo, which may be mounted read-only.
-	outputDir, err := os.MkdirTemp("", "pw-output-*")
-	if err != nil {
-		reporter.OnTestingStart(jobId, repo, err)
-		return err
-	}
-	defer os.RemoveAll(outputDir)
-
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name(), "--output="+outputDir)
+	// Playwright deletes --output before running, and a mount point can't be deleted.
+	resultsDir := filepath.Join(outputDir, "results")
+	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name(), "--output="+resultsDir)
 	cmd.Dir = testDir
 	cmd.Env = util.EnvMap(util.SandboxedCommandEnv())
 	cmd.Env["BASE_URL"] = fmt.Sprintf("http://localhost:%v", port)

@@ -297,9 +297,9 @@ func TestDockerSandbox_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "pwd && test -f docker_test.go"}})
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "pwd && test -f docker_test.go"}})
 		if err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		if got := strings.TrimSpace(string(out)); got != cwd {
 			t.Errorf("pwd = %q, want %q", got, cwd)
@@ -307,9 +307,9 @@ func TestDockerSandbox_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("command dir overrides", func(t *testing.T) {
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"pwd"}, Dir: "/tmp"})
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"pwd"}, Dir: "/tmp"})
 		if err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		if got := strings.TrimSpace(string(out)); got != "/tmp" {
 			t.Errorf("pwd = %q, want /tmp", got)
@@ -317,12 +317,12 @@ func TestDockerSandbox_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("sandbox and command env", func(t *testing.T) {
-		out, err := sb.Exec(ctx, &SandboxCommand{
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{
 			Args: []string{"sh", "-c", "echo $SANDBOX_VAR $CMD_VAR"},
 			Env:  map[string]string{"CMD_VAR": "cmd-level"},
 		})
 		if err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		if got := strings.TrimSpace(string(out)); got != "sandbox-level cmd-level" {
 			t.Errorf("env = %q, want %q", got, "sandbox-level cmd-level")
@@ -330,21 +330,21 @@ func TestDockerSandbox_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("working dir is readable but not writable", func(t *testing.T) {
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"cat", "input.txt"}, Dir: workDir})
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"cat", "input.txt"}, Dir: workDir})
 		if err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		if got := string(out); got != "from-host" {
 			t.Errorf("cat = %q, want from-host", got)
 		}
-		if out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"touch", "new"}, Dir: workDir}); err == nil {
-			t.Errorf("write to read-only working dir succeeded: %s", out)
+		if _, _, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"touch", "new"}, Dir: workDir}); err == nil {
+			t.Error("write to read-only working dir succeeded")
 		}
 	})
 
 	t.Run("writable mount nested in working dir", func(t *testing.T) {
-		if out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "echo result > out/result.txt"}, Dir: workDir}); err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+		if _, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "echo result > out/result.txt"}, Dir: workDir}); err != nil {
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		got, err := os.ReadFile(filepath.Join(outDir, "result.txt"))
 		if err != nil {
@@ -356,15 +356,15 @@ func TestDockerSandbox_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("non-zero exit is an error", func(t *testing.T) {
-		if _, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"false"}}); err == nil {
+		if _, _, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"false"}}); err == nil {
 			t.Error("expected error from failing command")
 		}
 	})
 
 	t.Run("no egress by default", func(t *testing.T) {
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "ip -o link | grep -v ' lo:' | wc -l"}})
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c", "ip -o link | grep -v ' lo:' | wc -l"}})
 		if err != nil {
-			t.Fatalf("Exec() error = %v: %s", err, out)
+			t.Fatalf("Exec() error = %v: %s", err, stderr)
 		}
 		if got := strings.TrimSpace(string(out)); got != "0" {
 			t.Errorf("expected only loopback interface, found %s other(s)", got)
@@ -395,13 +395,13 @@ func TestDockerSandbox_BackgroundExecSharesLoopback(t *testing.T) {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		_, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"httpd", "-f", "-p", "127.0.0.1:4173", "-h", "www"}, Dir: workDir})
+		_, _, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"httpd", "-f", "-p", "127.0.0.1:4173", "-h", "www"}, Dir: workDir})
 		serveErr <- err
 	}()
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"wget", "-qO-", "http://127.0.0.1:4173/"}})
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"wget", "-qO-", "http://127.0.0.1:4173/"}})
 		if err == nil {
 			if got := strings.TrimSpace(string(out)); got != "ok" {
 				t.Errorf("body = %q, want ok", got)
@@ -414,7 +414,7 @@ func TestDockerSandbox_BackgroundExecSharesLoopback(t *testing.T) {
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("server never became reachable: %v: %s", err, out)
+			t.Fatalf("server never became reachable: %v: %s", err, stderr)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -558,10 +558,10 @@ func TestDockerSandbox_CancelKillsProcessTree(t *testing.T) {
 
 	sleepCount := func() string {
 		t.Helper()
-		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c",
+		out, stderr, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c",
 			`n=0; for p in /proc/[0-9]*; do tr '\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^sleep 31' && n=$((n+1)); done; echo $n`}})
 		if err != nil {
-			t.Fatalf("counting processes: %v: %s", err, out)
+			t.Fatalf("counting processes: %v: %s", err, stderr)
 		}
 		return strings.TrimSpace(string(out))
 	}
@@ -581,7 +581,7 @@ func TestDockerSandbox_CancelKillsProcessTree(t *testing.T) {
 		cmdCtx, cmdCancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {
-			_, err := sb.Exec(cmdCtx, &SandboxCommand{Args: []string{"sh", "-c", "sleep 310 & sleep 311"}})
+			_, _, err := sb.Exec(cmdCtx, &SandboxCommand{Args: []string{"sh", "-c", "sleep 310 & sleep 311"}})
 			done <- err
 		}()
 		waitForCount("2")

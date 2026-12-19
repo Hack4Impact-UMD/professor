@@ -88,8 +88,8 @@ func (s *CloudRunSandbox) execCommand(ctx context.Context, cmd *SandboxCommand) 
 	return c
 }
 
-func (s *CloudRunSandbox) Exec(ctx context.Context, cmd *SandboxCommand) ([]byte, error) {
-	return s.execCommand(ctx, cmd).CombinedOutput()
+func (s *CloudRunSandbox) Exec(ctx context.Context, cmd *SandboxCommand) (stdout []byte, stderr []byte, err error) {
+	return run(s.execCommand(ctx, cmd))
 }
 
 func (s *CloudRunSandbox) ExecPipe(ctx context.Context, cmd *SandboxCommand) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error) {

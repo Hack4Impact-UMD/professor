@@ -18,17 +18,51 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-type cloneResult struct {
+type workspace struct {
+	Root          string
 	AssessmentDir string
 	TestDir       string
+	OutputDir     string
 }
 
-func (c cloneResult) cleanup() {
-	if c.AssessmentDir != "" {
-		os.RemoveAll(c.AssessmentDir)
+func newWorkspace(assessmentDir string, testDir string) (workspace, error) {
+	root, err := os.MkdirTemp("", "sandbox-*")
+	if err != nil {
+		return workspace{}, err
 	}
-	if c.TestDir != "" {
-		os.RemoveAll(c.TestDir)
+	w := workspace{Root: root, AssessmentDir: assessmentDir, TestDir: testDir, OutputDir: filepath.Join(root, "output")}
+	toCreate := []string{w.OutputDir}
+	if w.AssessmentDir == "" {
+		w.AssessmentDir = filepath.Join(root, "assessment")
+		toCreate = append(toCreate, w.AssessmentDir)
+	}
+	if w.TestDir == "" {
+		w.TestDir = filepath.Join(root, "tests")
+		toCreate = append(toCreate, w.TestDir)
+	}
+	for _, d := range toCreate {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			os.RemoveAll(root)
+			return workspace{}, err
+		}
+	}
+	return w, nil
+}
+
+func (w workspace) egressMounts() []sandbox.MountPoint {
+	return []sandbox.MountPoint{
+		{SourcePath: w.Root, DestPath: w.Root},
+		{SourcePath: w.AssessmentDir, DestPath: w.AssessmentDir},
+		{SourcePath: w.TestDir, DestPath: w.TestDir},
+	}
+}
+
+func (w workspace) noEgressMounts() []sandbox.MountPoint {
+	return []sandbox.MountPoint{
+		{SourcePath: w.Root, DestPath: w.Root, ReadOnly: true},
+		{SourcePath: w.TestDir, DestPath: w.TestDir, ReadOnly: true},
+		{SourcePath: w.AssessmentDir, DestPath: w.AssessmentDir},
+		{SourcePath: w.OutputDir, DestPath: w.OutputDir},
 	}
 }
 
@@ -50,33 +84,22 @@ func cloneWithSizeCheck(ctx context.Context, sb sandbox.Sandbox, path string, de
 	return git.CloneRepo(ctx, sb, path, dest, pat)
 }
 
-func cloneRepos(ctx context.Context, sb sandbox.Sandbox, sandboxDir string, jobId string, assessmentRepoPath string, testRepoPath string, logger *slog.Logger) (cloneResult, error) {
+func cloneRepos(ctx context.Context, sb sandbox.Sandbox, w workspace, jobId string, assessmentRepoPath string, testRepoPath string, logger *slog.Logger) error {
 	pat := os.Getenv("GITHUB_PAT")
-
-	result := cloneResult{}
-	var err error
-	if result.AssessmentDir, err = os.MkdirTemp(sandboxDir, "job-assessment-*"); err != nil {
-		return cloneResult{}, err
-	}
-	if result.TestDir, err = os.MkdirTemp(sandboxDir, "job-tests-*"); err != nil {
-		result.cleanup()
-		return cloneResult{}, err
-	}
-	assessmentDir, testDir := result.AssessmentDir, result.TestDir
 
 	wg := errgroup.Group{}
 
-	logger.Info("cloning repos", "jobId", jobId, "assessmentRepo", assessmentRepoPath, "testRepo", testRepoPath, "assessmentDir", assessmentDir, "testDir", testDir)
+	logger.Info("cloning repos", "jobId", jobId, "assessmentRepo", assessmentRepoPath, "testRepo", testRepoPath, "assessmentDir", w.AssessmentDir, "testDir", w.TestDir)
 
 	wg.Go(func() error {
-		if err := cloneWithSizeCheck(ctx, sb, assessmentRepoPath, assessmentDir, pat); err != nil {
+		if err := cloneWithSizeCheck(ctx, sb, assessmentRepoPath, w.AssessmentDir, pat); err != nil {
 			logger.Error("assessment clone failed", "jobId", jobId, "repo", assessmentRepoPath, "err", err)
 			return err
 		}
 		return nil
 	})
 	wg.Go(func() error {
-		if err := cloneWithSizeCheck(ctx, sb, testRepoPath, testDir, pat); err != nil {
+		if err := cloneWithSizeCheck(ctx, sb, testRepoPath, w.TestDir, pat); err != nil {
 			logger.Error("test repo clone failed", "jobId", jobId, "repo", testRepoPath, "err", err)
 			return err
 		}
@@ -84,13 +107,12 @@ func cloneRepos(ctx context.Context, sb sandbox.Sandbox, sandboxDir string, jobI
 	})
 
 	if err := wg.Wait(); err != nil {
-		result.cleanup()
-		return cloneResult{}, err
+		return err
 	}
 
-	logger.Info("repos cloned", "jobId", jobId, "assessmentDir", assessmentDir, "testDir", testDir)
+	logger.Info("repos cloned", "jobId", jobId, "assessmentDir", w.AssessmentDir, "testDir", w.TestDir)
 
-	return result, nil
+	return nil
 }
 
 func startSandboxes(ctx context.Context, logger *slog.Logger, sbs ...sandbox.Sandbox) (destroy func(), err error) {
@@ -115,25 +137,9 @@ func startSandboxes(ctx context.Context, logger *slog.Logger, sbs ...sandbox.San
 	return destroy, nil
 }
 
-func createSandboxMount() (string, []sandbox.MountPoint, error) {
-	sandboxDir, err := os.MkdirTemp("", "sandbox-*")
-	if err != nil {
-		return "", nil, err
-	}
-	mount := []sandbox.MountPoint{
-		{
-			SourcePath: sandboxDir,
-			DestPath:   sandboxDir,
-			ReadOnly:   false,
-		},
-	}
-
-	return sandboxDir, mount, nil
-}
-
-func createDockerSandboxes(name string, sandboxDir string, mount []sandbox.MountPoint) (sandbox.DockerSandbox, sandbox.DockerSandbox) {
-	dockerSandboxEgress := sandbox.NewDocker(name+"-egress", "h4i-umd/professor:latest", sandboxDir, mount, true)
-	dockerSandboxNoEgress := sandbox.NewDocker(name+"-no-egress", "h4i-umd/professor:latest", sandboxDir, mount, false)
+func createDockerSandboxes(name string, w workspace) (sandbox.DockerSandbox, sandbox.DockerSandbox) {
+	dockerSandboxEgress := sandbox.NewDocker(name+"-egress", "h4i-umd/professor:latest", w.Root, w.egressMounts(), true)
+	dockerSandboxNoEgress := sandbox.NewDocker(name+"-no-egress", "h4i-umd/professor:latest", w.Root, w.noEgressMounts(), false)
 	// needs to be host user so that we can read/write appropriately
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	dockerSandboxEgress.User = user
@@ -141,23 +147,23 @@ func createDockerSandboxes(name string, sandboxDir string, mount []sandbox.Mount
 	return dockerSandboxEgress, dockerSandboxNoEgress
 }
 
-func createCloudRunSandboxes(name string, sandboxDir string, mount []sandbox.MountPoint) (sandbox.CloudRunSandbox, sandbox.CloudRunSandbox) {
-	crSandboxEgress := sandbox.NewCloudRun(name+"-egress", sandboxDir, mount, true)
-	crSandboxNoEgress := sandbox.NewCloudRun(name+"-no-egress", sandboxDir, mount, false)
+func createCloudRunSandboxes(name string, w workspace) (sandbox.CloudRunSandbox, sandbox.CloudRunSandbox) {
+	crSandboxEgress := sandbox.NewCloudRun(name+"-egress", w.Root, w.egressMounts(), true)
+	crSandboxNoEgress := sandbox.NewCloudRun(name+"-no-egress", w.Root, w.noEgressMounts(), false)
 	return crSandboxEgress, crSandboxNoEgress
 }
 
-func createSandboxes(jobId string, sandboxDir string, mount []sandbox.MountPoint, dev bool) (sandbox.Sandbox, sandbox.Sandbox) {
+func createSandboxes(jobId string, w workspace, dev bool) (sandbox.Sandbox, sandbox.Sandbox) {
 	var egressSandbox sandbox.Sandbox = nil   // for clone + install
 	var noEgressSandbox sandbox.Sandbox = nil // for build + grade
 	name := fmt.Sprintf("sandbox-%v", jobId)
 
 	if dev {
-		es, nes := createDockerSandboxes(name, sandboxDir, mount)
+		es, nes := createDockerSandboxes(name, w)
 		egressSandbox = &es
 		noEgressSandbox = &nes
 	} else {
-		es, nes := createCloudRunSandboxes(name, sandboxDir, mount)
+		es, nes := createCloudRunSandboxes(name, w)
 		egressSandbox = &es
 		noEgressSandbox = &nes
 	}
@@ -175,18 +181,15 @@ func RunGradingJobLocal(ctx context.Context, jobId string, assessmentRepoDir str
 		return err
 	}
 
-	sandboxDir, mounts, err := createSandboxMount()
+	w, err := newWorkspace(assessmentRepoDir, testRepoDir)
 	if err != nil {
 		return err
 	}
+	defer os.RemoveAll(w.Root)
 
-	mounts = append(mounts,
-		sandbox.MountPoint{SourcePath: assessmentRepoDir, DestPath: assessmentRepoDir},
-		sandbox.MountPoint{SourcePath: testRepoDir, DestPath: testRepoDir},
-	)
-	egress, noEgress := createDockerSandboxes(fmt.Sprintf("sandbox-%v", jobId), sandboxDir, mounts)
+	egress, noEgress := createDockerSandboxes(fmt.Sprintf("sandbox-%v", jobId), w)
 
-	destroy, err := startSandboxes(ctx, logger, &noEgress)
+	destroy, err := startSandboxes(ctx, logger, &noEgress, &egress)
 	if err != nil {
 		return err
 	}
@@ -201,19 +204,20 @@ func RunGradingJobLocal(ctx context.Context, jobId string, assessmentRepoDir str
 		return err
 	}
 
-	return grade(ctx, &noEgress, jobId, assessmentRepoDir, testRepoDir, reporter, logger)
+	return grade(ctx, &noEgress, jobId, w, reporter, logger)
 }
 
 func RunGradingJob(ctx context.Context, jobId string, assessmentRepoPath string, testRepoPath string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
 	logger.Info("running grading job", "jobId", jobId)
 	reporter.OnGradeStart(jobId)
 
-	sandboxDir, mount, err := createSandboxMount()
+	w, err := newWorkspace("", "")
 	if err != nil {
 		return err
 	}
+	defer os.RemoveAll(w.Root)
 
-	egressSandbox, noEgressSandbox := createSandboxes(jobId, sandboxDir, mount, os.Getenv("DEV") == "true")
+	egressSandbox, noEgressSandbox := createSandboxes(jobId, w, os.Getenv("DEV") == "true")
 	destroy, err := startSandboxes(ctx, logger, egressSandbox, noEgressSandbox)
 	if err != nil {
 		logger.Error("sandbox start failed", "jobId", jobId, "err", err)
@@ -222,24 +226,23 @@ func RunGradingJob(ctx context.Context, jobId string, assessmentRepoPath string,
 	defer destroy()
 
 	reporter.OnCloneStart(jobId, assessmentRepoPath, testRepoPath)
-	clone, err := cloneRepos(ctx, egressSandbox, sandboxDir, jobId, assessmentRepoPath, testRepoPath, logger)
+	err = cloneRepos(ctx, egressSandbox, w, jobId, assessmentRepoPath, testRepoPath, logger)
 	reporter.OnCloneEnd(jobId, assessmentRepoPath, testRepoPath, err)
 	if err != nil {
 		return err
 	}
-	defer clone.cleanup()
 
 	logger.Info("installing dependencies", "jobId", jobId)
 	reporter.OnInstallStart(jobId)
 
-	assessmentInstallOut, testInstallOut, err := installDeps(ctx, egressSandbox, clone.AssessmentDir, clone.TestDir, logger)
+	assessmentInstallOut, testInstallOut, err := installDeps(ctx, egressSandbox, w.AssessmentDir, w.TestDir, logger)
 	reporter.OnInstallEnd(jobId, fmt.Sprintf("Assessment:\n%s\nTests:\n%s", assessmentInstallOut, testInstallOut), err)
 	if err != nil {
 		return err
 	}
 	logger.Info("dependencies installed", "jobId", jobId)
 
-	return grade(ctx, noEgressSandbox, jobId, clone.AssessmentDir, clone.TestDir, reporter, logger)
+	return grade(ctx, noEgressSandbox, jobId, w, reporter, logger)
 }
 
 func installDeps(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, testDir string, logger *slog.Logger) (string, string, error) {
@@ -263,10 +266,10 @@ func installDeps(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, 
 	return outs[0], outs[1], err
 }
 
-func grade(ctx context.Context, sb sandbox.Sandbox, jobId string, assessmentDir string, testDir string, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
+func grade(ctx context.Context, sb sandbox.Sandbox, jobId string, w workspace, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
 	logger.Info("building assessment", "jobId", jobId)
 	reporter.OnBuildStart(jobId)
-	buildOut, err := builder.BuildAssessment(ctx, sb, assessmentDir, testDir)
+	buildOut, err := builder.BuildAssessment(ctx, sb, w.AssessmentDir, w.TestDir)
 	reporter.OnBuildEnd(jobId, buildOut, err)
 	if err != nil {
 		logger.Error("build failed", "jobId", jobId, "output", buildOut, "err", err)
@@ -274,7 +277,7 @@ func grade(ctx context.Context, sb sandbox.Sandbox, jobId string, assessmentDir 
 	}
 	logger.Info("assessment built", "jobId", jobId)
 
-	port, stop, err := serve.ServeAssessment(ctx, sb, filepath.Join(assessmentDir, "dist"))
+	port, stop, err := serve.ServeAssessment(ctx, sb, filepath.Join(w.AssessmentDir, "dist"))
 	if err != nil {
 		reporter.OnServe(jobId, err)
 		logger.Error("serve failed", "jobId", jobId, "err", err)
@@ -292,7 +295,7 @@ func grade(ctx context.Context, sb sandbox.Sandbox, jobId string, assessmentDir 
 
 	reporter.OnServe(jobId, nil)
 
-	if err := playwright.RunPlaywrightTests(ctx, sb, jobId, testDir, port, reporter, logger); err != nil {
+	if err := playwright.RunPlaywrightTests(ctx, sb, w.Root, w.OutputDir, jobId, w.TestDir, port, reporter, logger); err != nil {
 		logger.Error("playwright tests failed", "jobId", jobId, "err", err)
 		return err
 	}

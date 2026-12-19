@@ -29,7 +29,7 @@ func CloneRepo(ctx context.Context, sb sandbox.Sandbox, repoPath string, dest st
 		return errors.New("repo URL host name must be github.com")
 	}
 
-	if _, err :=
+	if _, _, err :=
 		sb.Exec(ctx, &sandbox.SandboxCommand{
 			Args: []string{
 				"git", "clone", "--depth", "1", repo, dest,

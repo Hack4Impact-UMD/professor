@@ -78,9 +78,9 @@ func Docker(t *testing.T, net bool, extraMounts ...sandbox.MountPoint) sandbox.S
 // Servers in a sandbox aren't reachable from the host, so fetch from inside it.
 func Get(ctx context.Context, sb sandbox.Sandbox, url string) (status int, body string, err error) {
 	script := `fetch(process.argv[1]).then(async r => { process.stdout.write(r.status + "\n" + await r.text()) }, e => { console.error(String(e)); process.exit(1) })`
-	out, err := sb.Exec(ctx, &sandbox.SandboxCommand{Args: []string{"node", "-e", script, url}})
+	out, stderr, err := sb.Exec(ctx, &sandbox.SandboxCommand{Args: []string{"node", "-e", script, url}})
 	if err != nil {
-		return 0, "", fmt.Errorf("fetching %s in sandbox: %w: %s", url, err, out)
+		return 0, "", fmt.Errorf("fetching %s in sandbox: %w: %s", url, err, stderr)
 	}
 	code, rest, _ := strings.Cut(string(out), "\n")
 	status, err = strconv.Atoi(code)
