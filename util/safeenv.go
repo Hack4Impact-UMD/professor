@@ -52,3 +52,12 @@ func SandboxedCommandEnv() []string {
 		"COLORTERM=truecolor",
 	)
 }
+
+func EnvMap(e []string) map[string]string {
+	m := make(map[string]string)
+	for _, v := range e {
+		pts := strings.Split(v, "=")
+		m[pts[0]] = pts[1]
+	}
+	return m
+}

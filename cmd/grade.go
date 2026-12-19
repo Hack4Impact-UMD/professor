@@ -62,7 +62,7 @@ func runGrade(cmd *cobra.Command, args []string) error {
 		logger = slog.New(slog.NewTextHandler(io.Discard, &logOptions))
 	}
 
-	if err := grade.RunGradingJobLocal(jobId, assessmentRepoPath, testRepoPath, rep, logger); err != nil {
+	if err := grade.RunGradingJobLocal(cmd.Context(), jobId, assessmentRepoPath, testRepoPath, rep, logger); err != nil {
 		return fmt.Errorf("grading failed: %w", err)
 	}
 

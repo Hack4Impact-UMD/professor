@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Hack4Impact-UMD/professor/sandbox"
@@ -20,15 +19,6 @@ const (
 	buildTimeout   = 5 * time.Minute
 )
 
-func envmap(e []string) map[string]string {
-	m := make(map[string]string)
-	for _, v := range e {
-		pts := strings.Split(v, "=")
-		m[pts[0]] = pts[1]
-	}
-	return m
-}
-
 func runBuildCommand(ctx context.Context, sb sandbox.Sandbox, dir string, env []string, name string, args ...string) (string, error) {
 	ar := make([]string, 0)
 	ar = append(ar, name)
@@ -36,7 +26,7 @@ func runBuildCommand(ctx context.Context, sb sandbox.Sandbox, dir string, env []
 	out, err := sb.Exec(ctx, &sandbox.SandboxCommand{
 		Args: ar,
 		Dir:  dir,
-		Env:  envmap(env),
+		Env:  util.EnvMap(env),
 	})
 
 	if ctx.Err() == context.DeadlineExceeded {
