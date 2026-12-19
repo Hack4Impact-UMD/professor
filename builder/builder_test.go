@@ -3,25 +3,24 @@ package builder
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Hack4Impact-UMD/professor/sandbox/sandboxtest"
 )
 
 // A hanging build step (e.g. a malicious postinstall) must be killed by the
 // context deadline rather than running until Cloud Run's request timeout.
 func TestRunBuildCommand_Timeout(t *testing.T) {
-	if _, err := exec.LookPath("sleep"); err != nil {
-		t.Skip("sleep not available")
-	}
+	sb := sandboxtest.Docker(t, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
-	_, err := runBuildCommand(ctx, "", nil, "sleep", "30")
+	_, err := runBuildCommand(ctx, sb, "", nil, "sleep", "30")
 	elapsed := time.Since(start)
 
 	if err == nil {
@@ -36,14 +35,12 @@ func TestRunBuildCommand_Timeout(t *testing.T) {
 }
 
 func TestRunBuildCommand_Success(t *testing.T) {
-	if _, err := exec.LookPath("echo"); err != nil {
-		t.Skip("echo not available")
-	}
+	sb := sandboxtest.Docker(t, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	out, err := runBuildCommand(ctx, "", nil, "echo", "hello")
+	out, err := runBuildCommand(ctx, sb, "", nil, "echo", "hello")
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
@@ -55,9 +52,8 @@ func TestRunBuildCommand_Success(t *testing.T) {
 // InstallDeps must not run the submission's postinstall script (the primary
 // Node-side RCE vector). A postinstall that writes a marker file must not run.
 func TestInstallDeps_IgnoresScripts(t *testing.T) {
-	if _, err := exec.LookPath("pnpm"); err != nil {
-		t.Skip("pnpm not available")
-	}
+	// Needs egress: InstallDeps fetches tailwind.
+	sb := sandboxtest.Docker(t, true)
 
 	dir := t.TempDir()
 	pkg := `{
@@ -71,7 +67,7 @@ func TestInstallDeps_IgnoresScripts(t *testing.T) {
 		t.Fatalf("failed to write package.json: %v", err)
 	}
 
-	out, err := InstallDeps(dir)
+	out, err := InstallDeps(context.Background(), sb, dir)
 	if err != nil {
 		t.Fatalf("InstallDeps failed: %v\noutput:\n%s", err, out)
 	}

@@ -3,6 +3,7 @@ package serve
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -49,6 +50,7 @@ func ServeAssessment(ctx context.Context, sb sandbox.Sandbox, distDir string) (i
 	})
 
 	if err != nil {
+		cancel()
 		return -1, func() {}, err
 	}
 
@@ -59,12 +61,16 @@ func ServeAssessment(ctx context.Context, sb sandbox.Sandbox, distDir string) (i
 	scanner := bufio.NewScanner(out)
 	for scanner.Scan() {
 		port, err := strconv.Atoi(scanner.Text())
-		if err != nil {
+		if err == nil {
 			return port, cancel, nil
 		}
 	}
 
-	return -1, cancel, nil
+	cancel()
+	if err := scanner.Err(); err != nil {
+		return -1, func() {}, fmt.Errorf("reading serve-static output: %w", err)
+	}
+	return -1, func() {}, errors.New("serve-static exited without reporting a port")
 }
 
 func ServeAssessmentBlocking(port int, distDir string) error {

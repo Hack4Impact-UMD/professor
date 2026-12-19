@@ -81,6 +81,17 @@ func TestBuildDockerStartArgs(t *testing.T) {
 			wantEnv: []string{"CI=1", "PATH=/usr/bin:/bin"},
 		},
 		{
+			name: "user",
+			sb:   DockerSandbox{Name: "sb-1", Image: "img", Dir: "/workspace", User: "1000:1000"},
+			wantRest: []string{
+				"run", "--detach", "--init", "--name", "sb-1", "-w", "/workspace",
+				"--mount", "type=bind,src=/workspace,dst=/workspace,readonly",
+				"--user", "1000:1000",
+				"--network", "none",
+				"img", "sleep", "infinity",
+			},
+		},
+		{
 			name: "host cwd outside dir is mounted read-only",
 			sb:   DockerSandbox{Name: "sb-1", Image: "img", Dir: "/workspace"},
 			cwd:  "/host/cwd",
@@ -145,6 +156,7 @@ func TestBuildDockerExecArgs(t *testing.T) {
 		name     string
 		cmd      SandboxCommand
 		cwd      string
+		execID   string
 		wantRest []string
 		wantEnv  []string
 	}{
@@ -172,10 +184,18 @@ func TestBuildDockerExecArgs(t *testing.T) {
 			wantRest: []string{"exec", "-w", "/host/cwd", "sb-1", "env"},
 			wantEnv:  []string{"CI=1"},
 		},
+		{
+			name:     "exec id is passed as env",
+			cmd:      SandboxCommand{Args: []string{"ls"}, Env: map[string]string{"CI": "1"}},
+			cwd:      "/host/cwd",
+			execID:   "abc123",
+			wantRest: []string{"exec", "-w", "/host/cwd", "sb-1", "ls"},
+			wantEnv:  []string{"CI=1", execIDEnv + "=abc123"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := buildDockerExecArgs(sb, &tt.cmd, tt.cwd)
+			args := buildDockerExecArgs(sb, &tt.cmd, tt.cwd, tt.execID)
 
 			// The user's command comes after the container name; only parse flags before it.
 			nameIdx := slices.Index(args, sb.Name)
@@ -523,5 +543,69 @@ func TestDockerSandbox_ExecPipe(t *testing.T) {
 		if got := strings.TrimSpace(rest); got != "second" {
 			t.Errorf("rest of stdout = %q, want second", got)
 		}
+	})
+}
+
+// Killing the `docker exec` client alone leaves the command running.
+func TestDockerSandbox_CancelKillsProcessTree(t *testing.T) {
+	image := dockerTestImage(t)
+
+	sb := NewDocker(fmt.Sprintf("professor-test-%d", time.Now().UnixNano()), image, t.TempDir(), nil, false)
+	startDockerSandbox(t, &sb)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	sleepCount := func() string {
+		t.Helper()
+		out, err := sb.Exec(ctx, &SandboxCommand{Args: []string{"sh", "-c",
+			`n=0; for p in /proc/[0-9]*; do tr '\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^sleep 31' && n=$((n+1)); done; echo $n`}})
+		if err != nil {
+			t.Fatalf("counting processes: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	waitForCount := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for got := sleepCount(); got != want; got = sleepCount() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s sleep processes running, want %s", got, want)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	t.Run("Exec", func(t *testing.T) {
+		cmdCtx, cmdCancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, err := sb.Exec(cmdCtx, &SandboxCommand{Args: []string{"sh", "-c", "sleep 310 & sleep 311"}})
+			done <- err
+		}()
+		waitForCount("2")
+
+		cmdCancel()
+		if err := <-done; err == nil {
+			t.Error("Exec() error = nil, want an error after cancellation")
+		}
+		waitForCount("0")
+	})
+
+	t.Run("ExecPipe", func(t *testing.T) {
+		cmdCtx, cmdCancel := context.WithCancel(ctx)
+		stdout, stderr, wait, err := sb.ExecPipe(cmdCtx, &SandboxCommand{Args: []string{"sh", "-c", "sleep 312 & sleep 313"}})
+		if err != nil {
+			cmdCancel()
+			t.Fatalf("ExecPipe() error = %v", err)
+		}
+		waitForCount("2")
+
+		cmdCancel()
+		if _, _, err := drainPiped(t, stdout, stderr, wait); err == nil {
+			t.Error("wait() error = nil, want an error after cancellation")
+		}
+		waitForCount("0")
 	})
 }
