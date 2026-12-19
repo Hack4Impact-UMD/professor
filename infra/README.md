@@ -3,7 +3,7 @@
 Terraform configuration for the Google Cloud resources used by Professor.
 
 The Terraform code manages the following: 
-- Cloud Run service
+- Cloud Run service, including which image it runs
 - Cloud Tasks queue
 - Artifact Registry repository
 - Service accounts and IAM bindings
@@ -12,7 +12,7 @@ The Terraform code manages the following:
 
 It does not manage: 
 - Resources shared with the App Portal, which are managed by Firebase
-- Container image revisions and builds, which are managed by the GitHub Actions deployment workflow
+- Container image builds, which the deploy workflow pushes to Artifact Registry before applying
 - Secret Manager secret values, which are managed manually
 
 ## Local set-up
@@ -46,7 +46,9 @@ terraform init
 Once you have changes, diff against current state with:
 
 ```bash
-terraform plan
+terraform plan -var professor_image_tag=<deployed commit SHA>
 ```
 
-The GitHub Actions workflow applies merged changes. Avoid applying changes manually. 
+Pass the SHA of the image currently deployed, or the plan will show the service switching images.
+
+The deploy workflow (`.github/workflows/deploy.yml`) builds the image and applies on every push to `main`. Avoid applying changes manually. 
