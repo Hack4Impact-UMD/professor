@@ -67,7 +67,7 @@ func BuildAssessment(ctx context.Context, sb sandbox.Sandbox, assessmentDir stri
 
 	binDir := filepath.Join(assessmentDir, "node_modules", ".bin")
 
-	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
+	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 
 	tscOut, err := runBuildCommand(ctx, sb, assessmentDir, util.SandboxedEnv(), filepath.Join(binDir, "tsc"), "-b")

@@ -16,11 +16,12 @@ type CLIReporter struct {
 	wg           sync.WaitGroup
 	installStart time.Time
 	buildStart   time.Time
+	Cancel       func()
 }
 
 func (r *CLIReporter) start(jobId string) {
 	r.once.Do(func() {
-		r.program = tea.NewProgram(newGradingModel(jobId))
+		r.program = tea.NewProgram(newGradingModel(jobId, r.Cancel))
 		r.wg.Go(func() {
 			r.program.Run() //nolint:errcheck
 		})

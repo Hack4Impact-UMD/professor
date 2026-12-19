@@ -93,6 +93,7 @@ type gradingModel struct {
 	testIndex   map[string]*testEntry // key: suite+"\x00"+rawName
 	frame       int
 	testingDone bool
+	cancel      func()
 }
 
 const (
@@ -102,7 +103,7 @@ const (
 	iServe   = 3
 )
 
-func newGradingModel(jobId string) gradingModel {
+func newGradingModel(jobId string, cancel func()) gradingModel {
 	return gradingModel{
 		jobId: jobId,
 		steps: [4]step{
@@ -112,6 +113,7 @@ func newGradingModel(jobId string) gradingModel {
 			iServe:   {label: "Serve"},
 		},
 		testIndex: make(map[string]*testEntry),
+		cancel:    cancel,
 	}
 }
 
@@ -234,6 +236,14 @@ func (m gradingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgTestingEnd:
 		m.testingDone = true
 		return m, tea.Quit
+
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c":
+			m.cancel()
+			m.testingDone = true
+			return m, tea.Quit
+		}
 	}
 
 	return m, nil

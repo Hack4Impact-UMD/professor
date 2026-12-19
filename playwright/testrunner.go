@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -30,7 +31,7 @@ type ndjsonEvent struct {
 }
 
 func extractTestRepo(ctx context.Context, sb sandbox.Sandbox, testDir string) (TestRepo, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	cmd := sandbox.SandboxCmd("npm", "run", "extract-tests", "--silent")
@@ -74,7 +75,7 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, t
 	}
 	defer os.RemoveAll(outputDir)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
 	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name(), "--output="+outputDir)
@@ -82,11 +83,13 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, t
 	cmd.Env = util.EnvMap(util.SandboxedCommandEnv())
 	cmd.Env["BASE_URL"] = fmt.Sprintf("http://localhost:%v", port)
 
-	stdout, _, wait, err := sb.ExecPipe(ctx, &cmd)
+	stdout, stderr, wait, err := sb.ExecPipe(ctx, &cmd)
 	if err != nil {
 		reporter.OnTestingStart(jobId, repo, err)
 		return err
 	}
+
+	go io.Copy(io.Discard, stderr)
 
 	logger.Info("running playwright tests", "jobId", jobId, "testDir", testDir, "port", port)
 	reporter.OnTestingStart(jobId, repo, nil)
