@@ -197,3 +197,50 @@ jobs:
 
       - name: Terraform Validate
         run: terraform validate -no-color
+
+  # Fork PRs get no OIDC token, so they can't authenticate to GCP.
+  terraform-plan:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: terraform-validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Google Auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      # Plan against the deployed image so the diff shows only this PR's changes.
+      - name: Use deployed image tag
+        run: |
+          image=$(terraform show -json | jq -r '.values.root_module.resources[] | select(.address == "google_cloud_run_v2_service.professor") | .values.template[0].containers[0].image')
+          echo "TF_VAR_professor_image_tag=${image##*:}" >> "$GITHUB_ENV"
+
+      # -lock=false: a read-only plan shouldn't block or wait on a deploy's apply.
+      - name: Terraform Plan
+        run: |
+          terraform plan -no-color -input=false -lock=false | tee plan.txt
+          {
+            echo '### Terraform plan'
+            echo '```'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
