@@ -107,7 +107,7 @@ func TestRunPlaywrightTests(t *testing.T) {
 
 	rep := &mockReporter{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := RunPlaywrightTests(ctx, sb, "test-job", testDir, port, rep, logger); err != nil {
+	if err := RunPlaywrightTests(ctx, sb, os.TempDir(), t.TempDir(), "test-job", testDir, port, rep, logger); err != nil {
 		t.Fatalf("RunPlaywrightTests() error = %v", err)
 	}
 

@@ -109,8 +109,8 @@ func (s *DockerSandbox) execCommand(ctx context.Context, cmd *SandboxCommand) *e
 	return c
 }
 
-func (s *DockerSandbox) Exec(ctx context.Context, cmd *SandboxCommand) ([]byte, error) {
-	return s.execCommand(ctx, cmd).CombinedOutput()
+func (s *DockerSandbox) Exec(ctx context.Context, cmd *SandboxCommand) (stdout []byte, stderr []byte, err error) {
+	return run(s.execCommand(ctx, cmd))
 }
 
 func (s *DockerSandbox) ExecPipe(ctx context.Context, cmd *SandboxCommand) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error) {

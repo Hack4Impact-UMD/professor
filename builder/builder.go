@@ -23,17 +23,18 @@ func runBuildCommand(ctx context.Context, sb sandbox.Sandbox, dir string, env []
 	ar := make([]string, 0)
 	ar = append(ar, name)
 	ar = append(ar, args...)
-	out, err := sb.Exec(ctx, &sandbox.SandboxCommand{
+	stdout, stderr, err := sb.Exec(ctx, &sandbox.SandboxCommand{
 		Args: ar,
 		Dir:  dir,
 		Env:  util.EnvMap(env),
 	})
+	out := string(stdout) + string(stderr)
 
 	if ctx.Err() == context.DeadlineExceeded {
-		return string(out), fmt.Errorf("%s timed out after %s", name, deadlineFor(ctx))
+		return out, fmt.Errorf("%s timed out after %s", name, deadlineFor(ctx))
 	}
 
-	return string(out), err
+	return out, err
 }
 
 func deadlineFor(ctx context.Context) time.Duration {

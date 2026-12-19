@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/csv"
@@ -49,9 +50,16 @@ func (p *MountPoint) Arg() []string {
 
 type Sandbox interface {
 	Start(ctx context.Context) error
-	Exec(ctx context.Context, cmd *SandboxCommand) ([]byte, error)
+	Exec(ctx context.Context, cmd *SandboxCommand) (stdout []byte, stderr []byte, err error)
 	ExecPipe(ctx context.Context, cmd *SandboxCommand) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error)
 	Destroy(ctx context.Context) error
+}
+
+func run(c *exec.Cmd) (stdout []byte, stderr []byte, err error) {
+	var o, e bytes.Buffer
+	c.Stdout, c.Stderr = &o, &e
+	err = c.Run()
+	return o.Bytes(), e.Bytes(), err
 }
 
 func startPiped(c *exec.Cmd) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error) {
