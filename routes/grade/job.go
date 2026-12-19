@@ -148,8 +148,14 @@ func createDockerSandboxes(name string, w workspace) (sandbox.DockerSandbox, san
 }
 
 func createCloudRunSandboxes(name string, w workspace) (sandbox.CloudRunSandbox, sandbox.CloudRunSandbox) {
+	const sandboxPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 	crSandboxEgress := sandbox.NewCloudRun(name+"-egress", w.Root, w.egressMounts(), true)
 	crSandboxNoEgress := sandbox.NewCloudRun(name+"-no-egress", w.Root, w.noEgressMounts(), false)
+
+	crSandboxEgress.Env = map[string]string{"PATH": sandboxPath}
+	crSandboxNoEgress.Env = map[string]string{"PATH": sandboxPath}
+
 	return crSandboxEgress, crSandboxNoEgress
 }
 
