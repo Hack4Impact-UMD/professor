@@ -66,10 +66,18 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, jobId string, t
 	}
 	reporterFile.Close()
 
+	// Keeps test-results/ out of the test repo, which may be mounted read-only.
+	outputDir, err := os.MkdirTemp("", "pw-output-*")
+	if err != nil {
+		reporter.OnTestingStart(jobId, repo, err)
+		return err
+	}
+	defer os.RemoveAll(outputDir)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name())
+	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name(), "--output="+outputDir)
 	cmd.Dir = testDir
 	cmd.Env = util.EnvMap(util.SandboxedCommandEnv())
 	cmd.Env["BASE_URL"] = fmt.Sprintf("http://localhost:%v", port)

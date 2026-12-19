@@ -134,10 +134,6 @@ jobs:
         working-directory: playwright/reporter
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright browsers
-        working-directory: playwright/reporter
-        run: pnpm exec playwright install --with-deps chromium
-
       - name: Write test env
         run: |
           cat <<'EOF' > .env.test
@@ -149,6 +145,20 @@ jobs:
       # Pull the image up front so a registry hiccup shows up as its own step.
       - name: Pull sandbox test image
         run: docker pull busybox:1.37
+
+      # Tests that run grading steps do so in a sandbox running the professor
+      # image, built from this commit so they exercise the current binary.
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build professor sandbox image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: h4i-umd/professor:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: go test
         env:

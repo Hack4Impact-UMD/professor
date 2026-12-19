@@ -2,9 +2,12 @@ package sandbox
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os/exec"
+	"time"
 )
 
 type SandboxCommand struct {
@@ -58,4 +61,34 @@ func startPiped(c *exec.Cmd) (stdout io.ReadCloser, stderr io.ReadCloser, wait f
 		return nil, nil, nil, err
 	}
 	return stdout, stderr, c.Wait, nil
+}
+
+const execIDEnv = "PROFESSOR_EXEC_ID"
+
+const killExecScript = `for p in /proc/[0-9]*; do
+	if tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "` + execIDEnv + `=$1"; then
+		kill -KILL "${p#/proc/}" 2>/dev/null
+	fi
+done
+exit 0`
+
+const killExecTimeout = 10 * time.Second
+
+func newExecID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func killExecArgs(execID string) []string {
+	return []string{"sh", "-c", killExecScript, "sh", execID}
+}
+
+func killTreeOnCancel(c *exec.Cmd, kill func(ctx context.Context) *exec.Cmd) {
+	c.Cancel = func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), killExecTimeout)
+		defer cancel()
+		kill(ctx).Run()
+		return c.Process.Kill()
+	}
 }

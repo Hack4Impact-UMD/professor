@@ -12,13 +12,13 @@ build: ## Build the Go application natively
 	@echo "Building Go application..."
 	go build -o $(BINARY_NAME)
 
-test: ## Run unit tests
+test: docker-build ## Run tests (rebuilds the sandbox image they run in first)
 	@echo "Running tests..."
 	go test -v ./...
 
 docker-build: build ## Build the Docker image
 	@echo "Building Docker image..."
-	docker build --rm --tag $(DOCKER_IMAGE):$(VERSION) .
+	docker build --rm --tag $(DOCKER_IMAGE):$(VERSION) --tag $(DOCKER_IMAGE):latest .
 	@echo "Docker image built: $(DOCKER_IMAGE):$(VERSION)"
 
 docker-run: docker-build ## Build and run the Docker container

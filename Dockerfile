@@ -22,6 +22,7 @@ RUN set -x && apt-get update && apt-get install -y \
     --no-install-recommends \
     ca-certificates \
     git \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node-source /usr/local/bin/node  /usr/local/bin/node

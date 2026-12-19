@@ -41,11 +41,14 @@ func buildStartArgs(s *CloudRunSandbox) []string {
 	return args
 }
 
-func buildExecArgs(s *CloudRunSandbox, cmd *SandboxCommand) []string {
+func buildExecArgs(s *CloudRunSandbox, cmd *SandboxCommand, execID string) []string {
 	args := []string{"exec", "--stdin=false"}
 	// Without -w, the CLI runs the command in the host's cwd.
 	if cmd.Dir != "" {
 		args = append(args, "-w", cmd.Dir)
+	}
+	if execID != "" {
+		args = append(args, "--env", fmt.Sprintf("%v=%v", execIDEnv, execID))
 	}
 	for k, v := range cmd.Env {
 		args = append(args, "--env", fmt.Sprintf("%v=%v", k, v))
@@ -74,13 +77,21 @@ func (s *CloudRunSandbox) Start(ctx context.Context) error {
 	return nil
 }
 
+func (s *CloudRunSandbox) execCommand(ctx context.Context, cmd *SandboxCommand) *exec.Cmd {
+	execID := newExecID()
+	c := exec.CommandContext(ctx, "sandbox", buildExecArgs(s, cmd, execID)...)
+	killTreeOnCancel(c, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "sandbox", buildExecArgs(s, &SandboxCommand{Args: killExecArgs(execID)}, "")...)
+	})
+	return c
+}
+
 func (s *CloudRunSandbox) Exec(ctx context.Context, cmd *SandboxCommand) ([]byte, error) {
-	args := buildExecArgs(s, cmd)
-	return exec.CommandContext(ctx, "sandbox", args...).CombinedOutput()
+	return s.execCommand(ctx, cmd).CombinedOutput()
 }
 
 func (s *CloudRunSandbox) ExecPipe(ctx context.Context, cmd *SandboxCommand) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error) {
-	return startPiped(exec.CommandContext(ctx, "sandbox", buildExecArgs(s, cmd)...))
+	return startPiped(s.execCommand(ctx, cmd))
 }
 
 func (s *CloudRunSandbox) Destroy(ctx context.Context) error {

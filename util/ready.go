@@ -10,7 +10,7 @@ import (
 
 func WaitForPort(ctx context.Context, sb sandbox.Sandbox, port int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	url := fmt.Sprintf(":%d", port)
+	url := fmt.Sprintf("localhost:%d", port)
 
 	for time.Now().Before(deadline) {
 		cmd := sandbox.SandboxCmd("curl", url)

@@ -127,6 +127,7 @@ func TestBuildExecArgs(t *testing.T) {
 	tests := []struct {
 		name     string
 		cmd      SandboxCommand
+		execID   string
 		wantRest []string
 		wantEnv  []string
 	}{
@@ -157,10 +158,17 @@ func TestBuildExecArgs(t *testing.T) {
 			wantRest: []string{"exec", "--stdin=false", "sb-1", "--", "env"},
 			wantEnv:  []string{"CI=1", "PATH=/usr/bin:/bin"},
 		},
+		{
+			name:     "exec id is passed as env",
+			cmd:      SandboxCommand{Args: []string{"ls"}},
+			execID:   "abc123",
+			wantRest: []string{"exec", "--stdin=false", "sb-1", "--", "ls"},
+			wantEnv:  []string{execIDEnv + "=abc123"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := buildExecArgs(sb, &tt.cmd)
+			args := buildExecArgs(sb, &tt.cmd, tt.execID)
 
 			// Only parse flags before "--"; everything after is the user's command.
 			sep := slices.Index(args, "--")

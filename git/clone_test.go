@@ -1,10 +1,13 @@
 package git
 
 import (
+	"context"
 	"log"
 	"os"
 	"testing"
 
+	"github.com/Hack4Impact-UMD/professor/sandbox"
+	"github.com/Hack4Impact-UMD/professor/sandbox/sandboxtest"
 	"github.com/joho/godotenv"
 )
 
@@ -15,13 +18,19 @@ func loadTestEnv(t *testing.T) {
 	}
 }
 
+func cloneSandbox(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	return sandboxtest.Docker(t, true)
+}
+
 func TestCloneRepo(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	repo := "Hack4Impact-UMD/professor"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), sb, repo, dest, ""); err != nil {
 		t.Error("Error when cloning:", err)
 		return
 	}
@@ -41,11 +50,12 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 		t.Skip("No GITHUB_PAT found in env")
 		return
 	}
+	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, os.Getenv("GITHUB_PAT")); err != nil {
+	if err := CloneRepo(context.Background(), sb, repo, dest, os.Getenv("GITHUB_PAT")); err != nil {
 		t.Error("Error when cloning:", err)
 		return
 	}
@@ -60,11 +70,12 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 
 func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, "abc:abc"); err != nil {
+	if err := CloneRepo(context.Background(), sb, repo, dest, "abc:abc"); err != nil {
 		return
 	}
 
@@ -73,10 +84,11 @@ func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 
 func TestCloneRepoBadPath(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	dest := t.TempDir()
 
-	if err := CloneRepo("", dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), sb, "", dest, ""); err != nil {
 		return
 	}
 

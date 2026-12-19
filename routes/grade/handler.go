@@ -41,7 +41,8 @@ func GradeHandler(w http.ResponseWriter, r *http.Request, fsClient *firestore.Cl
 		return
 	}
 
-	ctx, _ := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
 	if err := RunGradingJob(ctx, gradeReq.JobId, gradeReq.RepoURL, gradeReq.TestRepo, rep, slog.Default()); err != nil {
 		slog.Default().Error("grading job failed", "jobId", gradeReq.JobId, "err", err)
 		w.Header().Set("Content-Type", "application/json")

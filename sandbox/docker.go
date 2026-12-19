@@ -17,6 +17,7 @@ type DockerSandbox struct {
 	Mounts []MountPoint
 	Net    bool
 	Env    map[string]string
+	User   string
 }
 
 var _ Sandbox = &DockerSandbox{}
@@ -60,6 +61,9 @@ func buildDockerStartArgs(s *DockerSandbox, cwd string) []string {
 	for k, v := range s.Env {
 		args = append(args, "-e", fmt.Sprintf("%v=%v", k, v))
 	}
+	if s.User != "" {
+		args = append(args, "--user", s.User)
+	}
 	if !s.Net {
 		args = append(args, "--network", "none")
 	}
@@ -68,7 +72,7 @@ func buildDockerStartArgs(s *DockerSandbox, cwd string) []string {
 	return args
 }
 
-func buildDockerExecArgs(s *DockerSandbox, cmd *SandboxCommand, cwd string) []string {
+func buildDockerExecArgs(s *DockerSandbox, cmd *SandboxCommand, cwd string, execID string) []string {
 	dir := cmd.Dir
 	if dir == "" {
 		dir = cwd
@@ -76,6 +80,9 @@ func buildDockerExecArgs(s *DockerSandbox, cmd *SandboxCommand, cwd string) []st
 	args := []string{"exec"}
 	if dir != "" {
 		args = append(args, "-w", dir)
+	}
+	if execID != "" {
+		args = append(args, "-e", fmt.Sprintf("%v=%v", execIDEnv, execID))
 	}
 	for k, v := range cmd.Env {
 		args = append(args, "-e", fmt.Sprintf("%v=%v", k, v))
@@ -93,12 +100,21 @@ func (s *DockerSandbox) Start(ctx context.Context) error {
 	return nil
 }
 
+func (s *DockerSandbox) execCommand(ctx context.Context, cmd *SandboxCommand) *exec.Cmd {
+	execID := newExecID()
+	c := exec.CommandContext(ctx, "docker", buildDockerExecArgs(s, cmd, hostCwd(), execID)...)
+	killTreeOnCancel(c, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "docker", append([]string{"exec", s.Name}, killExecArgs(execID)...)...)
+	})
+	return c
+}
+
 func (s *DockerSandbox) Exec(ctx context.Context, cmd *SandboxCommand) ([]byte, error) {
-	return exec.CommandContext(ctx, "docker", buildDockerExecArgs(s, cmd, hostCwd())...).CombinedOutput()
+	return s.execCommand(ctx, cmd).CombinedOutput()
 }
 
 func (s *DockerSandbox) ExecPipe(ctx context.Context, cmd *SandboxCommand) (stdout io.ReadCloser, stderr io.ReadCloser, wait func() error, err error) {
-	return startPiped(exec.CommandContext(ctx, "docker", buildDockerExecArgs(s, cmd, hostCwd())...))
+	return startPiped(s.execCommand(ctx, cmd))
 }
 
 func (s *DockerSandbox) Destroy(ctx context.Context) error {
