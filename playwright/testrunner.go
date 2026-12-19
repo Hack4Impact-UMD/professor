@@ -141,6 +141,7 @@ func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, sandboxDir stri
 
 	if err := wait(); err != nil {
 		if !endReceived {
+			reporter.OnTestingEnd(jobId, err)
 			return err
 		}
 	}

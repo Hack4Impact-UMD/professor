@@ -13,6 +13,10 @@ func WaitForPort(ctx context.Context, sb sandbox.Sandbox, port int, timeout time
 	url := fmt.Sprintf("localhost:%d", port)
 
 	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
 		cmd := sandbox.SandboxCmd("curl", url)
 		ctx, cancel := context.WithTimeout(ctx, 1000*time.Millisecond)
 		_, _, err := sb.Exec(ctx, &cmd)
