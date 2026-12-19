@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -42,7 +43,7 @@ func GetFreePort() (int, error) {
 
 func ServeAssessment(ctx context.Context, sb sandbox.Sandbox, distDir string) (int, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
-	out, _, wait, err := sb.ExecPipe(ctx, &sandbox.SandboxCommand{
+	out, stderr, wait, err := sb.ExecPipe(ctx, &sandbox.SandboxCommand{
 		Args: []string{
 			"/app/professor", "serve-static",
 		},
@@ -54,6 +55,8 @@ func ServeAssessment(ctx context.Context, sb sandbox.Sandbox, distDir string) (i
 		return -1, func() {}, err
 	}
 
+	// need to drain so it doesn't block
+	go io.Copy(io.Discard, stderr)
 	go func() {
 		wait()
 	}()

@@ -3,10 +3,11 @@ package sandbox
 import (
 	"context"
 	"crypto/rand"
+	"encoding/csv"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -33,10 +34,15 @@ type MountPoint struct {
 
 func (p *MountPoint) Arg() []string {
 	//type=bind,src=<abs-host-path>,dst=<abs-path>[,readonly]
-	mountDesc := fmt.Sprintf("type=bind,src=%v,dst=%v", p.SourcePath, p.DestPath)
+	fields := []string{"type=bind", "src=" + p.SourcePath, "dst=" + p.DestPath}
 	if p.ReadOnly {
-		mountDesc += ",readonly"
+		fields = append(fields, "readonly")
 	}
+	var sb strings.Builder
+	w := csv.NewWriter(&sb)
+	_ = w.Write(fields)
+	w.Flush()
+	mountDesc := strings.TrimSuffix(sb.String(), "\n")
 
 	return []string{"--mount", mountDesc}
 }
