@@ -56,16 +56,7 @@ WORKDIR /app
 # copy image to production and run binary
 COPY --from=builder /app/professor ./professor
 
-# Run as an unprivileged user. Untrusted assessment code (pnpm lifecycle scripts,
-# vite build) executes inside this container, so it must not run as root: a
-# non-root uid limits the blast radius of a container escape and prevents the
-# untrusted step from overwriting the professor binary or other container files.
-# Playwright/pnpm write only to the per-job temp dirs and $HOME, so give the user
-# a real home directory it owns; /app (including the professor binary) stays
-# root-owned and read-only to the non-root user. The browsers in /ms-playwright
-# are world-readable (chmod above), so the non-root user can execute them.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin professor
 ENV HOME=/home/professor
-USER professor
 
 CMD ["./professor", "serve"]
