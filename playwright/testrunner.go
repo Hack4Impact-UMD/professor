@@ -6,11 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"time"
 
+	"github.com/Hack4Impact-UMD/professor/sandbox"
 	"github.com/Hack4Impact-UMD/professor/util"
 )
 
@@ -29,31 +31,31 @@ type ndjsonEvent struct {
 	DurationMs int64    `json:"durationMs"`
 }
 
-func extractTestRepo(testDir string) (TestRepo, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func extractTestRepo(ctx context.Context, sb sandbox.Sandbox, testDir string) (TestRepo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "npm", "run", "extract-tests", "--silent")
+	cmd := sandbox.SandboxCmd("npm", "run", "extract-tests", "--silent")
 	cmd.Dir = testDir
-	out, err := cmd.Output()
+	out, stderr, err := sb.Exec(ctx, &cmd)
 	if ctx.Err() == context.DeadlineExceeded {
 		return TestRepo{}, fmt.Errorf("extract-tests timed out")
 	}
 	if err != nil {
-		return TestRepo{}, fmt.Errorf("extract-tests: %w", err)
+		return TestRepo{}, fmt.Errorf("extract-tests: %w: %s", err, stderr)
 	}
 	return ParseTestRepo(out)
 }
 
-func RunPlaywrightTests(jobId string, testDir string, port int, reporter GradingJobReporter, logger *slog.Logger) error {
-	repo, err := extractTestRepo(testDir)
+func RunPlaywrightTests(ctx context.Context, sb sandbox.Sandbox, sandboxDir string, outputDir string, jobId string, testDir string, port int, reporter GradingJobReporter, logger *slog.Logger) error {
+	repo, err := extractTestRepo(ctx, sb, testDir)
 	if err != nil {
 		logger.Error("failed to extract test repo", "jobId", jobId, "err", err)
 		reporter.OnTestingStart(jobId, TestRepo{}, err)
 		return err
 	}
 
-	reporterFile, err := os.CreateTemp("", "pw-reporter-*.ts")
+	reporterFile, err := os.CreateTemp(sandboxDir, "pw-reporter-*.ts")
 	if err != nil {
 		reporter.OnTestingStart(jobId, repo, err)
 		return err
@@ -66,24 +68,23 @@ func RunPlaywrightTests(jobId string, testDir string, port int, reporter Grading
 	}
 	reporterFile.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "npx", "playwright", "test", "--reporter="+reporterFile.Name())
+	// Playwright deletes --output before running, and a mount point can't be deleted.
+	resultsDir := filepath.Join(outputDir, "results")
+	cmd := sandbox.SandboxCmd("npx", "playwright", "test", "--reporter="+reporterFile.Name(), "--output="+resultsDir)
 	cmd.Dir = testDir
-	cmd.Env = append(util.SandboxedCommandEnv(), fmt.Sprintf("BASE_URL=http://localhost:%v", port))
+	cmd.Env = util.EnvMap(util.SandboxedCommandEnv())
+	cmd.Env["BASE_URL"] = fmt.Sprintf("http://localhost:%v", port)
 
-	stdout, err := cmd.StdoutPipe()
+	stdout, stderr, wait, err := sb.ExecPipe(ctx, &cmd)
 	if err != nil {
 		reporter.OnTestingStart(jobId, repo, err)
 		return err
 	}
 
-	if err := cmd.Start(); err != nil {
-		logger.Error("failed to start playwright", "jobId", jobId, "err", err)
-		reporter.OnTestingStart(jobId, repo, err)
-		return err
-	}
+	go io.Copy(io.Discard, stderr)
 
 	logger.Info("running playwright tests", "jobId", jobId, "testDir", testDir, "port", port)
 	reporter.OnTestingStart(jobId, repo, nil)
@@ -138,8 +139,9 @@ func RunPlaywrightTests(jobId string, testDir string, port int, reporter Grading
 		return err
 	}
 
-	if err := cmd.Wait(); err != nil {
+	if err := wait(); err != nil {
 		if !endReceived {
+			reporter.OnTestingEnd(jobId, err)
 			return err
 		}
 	}

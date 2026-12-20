@@ -1,3 +1,8 @@
+# Set by the deploy workflow to the commit SHA it built and pushed.
+variable "professor_image_tag" {
+  type = string
+}
+
 resource "google_service_account" "professor_service" {
   account_id      = local.professor_service_account_id
   deletion_policy = "ABANDON"
@@ -35,6 +40,8 @@ resource "google_cloud_run_v2_service" "professor" {
   location            = local.region
   name                = local.professor_service_name
   project             = local.project_id
+  # Sandboxes are a preview feature.
+  launch_stage = "BETA"
 
   scaling {
     max_instance_count = 10
@@ -42,14 +49,17 @@ resource "google_cloud_run_v2_service" "professor" {
 
   template {
     max_instance_request_concurrency = 1
-    service_account                  = google_service_account.professor_service.email
-    timeout                          = "900s"
+    # Required by sandboxes; set explicitly so plans don't fight the API's choice.
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+    service_account       = google_service_account.professor_service.email
+    timeout               = "900s"
 
     containers {
-      # Cloud Run requires an image in the service template, but GitHub Actions owns
-      # image updates. The lifecycle block below prevents Terraform from changing this field.
-      image = "${local.region}-docker.pkg.dev/${local.project_id}/${local.artifact_repository_id}/${local.professor_service_name}:57d92c0f3b9c477e735d895191f04622a6cf6524"
+      image = "${local.region}-docker.pkg.dev/${local.project_id}/${local.artifact_repository_id}/${local.professor_service_name}:${var.professor_image_tag}"
       name  = "${local.professor_service_name}-1"
+
+      # Grading runs untrusted code in Cloud Run sandboxes (sandbox.CloudRunSandbox).
+      sandbox_launcher = true
 
       env {
         name = "GITHUB_PAT"
@@ -101,15 +111,8 @@ resource "google_cloud_run_v2_service" "professor" {
     percent = 100
     type    = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
   }
+}
 
-  # GitHub Actions updates the image and revision labels on each deploy; gcloud also
-  # updates client metadata. Terraform owns the stable service configuration only.
-  lifecycle {
-    ignore_changes = [
-      client,
-      client_version,
-      template[0].containers[0].image,
-      template[0].labels,
-    ]
-  }
+output "professor_service_url" {
+  value = google_cloud_run_v2_service.professor.uri
 }

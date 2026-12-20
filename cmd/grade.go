@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -40,7 +41,10 @@ func runGrade(cmd *cobra.Command, args []string) error {
 
 	jobId := uuid.New().String()
 
-	rep := &reporter.CLIReporter{}
+	ctx, cancel := context.WithCancel(cmd.Context())
+	rep := &reporter.CLIReporter{
+		Cancel: cancel,
+	}
 	defer rep.Wait()
 
 	var logLevel, err = parseLevel(logLevelString)
@@ -62,7 +66,7 @@ func runGrade(cmd *cobra.Command, args []string) error {
 		logger = slog.New(slog.NewTextHandler(io.Discard, &logOptions))
 	}
 
-	if err := grade.RunGradingJobLocal(jobId, assessmentRepoPath, testRepoPath, rep, logger); err != nil {
+	if err := grade.RunGradingJobLocal(ctx, jobId, assessmentRepoPath, testRepoPath, rep, logger); err != nil {
 		return fmt.Errorf("grading failed: %w", err)
 	}
 

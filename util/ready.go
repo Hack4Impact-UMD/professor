@@ -1,19 +1,27 @@
 package util
 
 import (
+	"context"
 	"fmt"
-	"net"
 	"time"
+
+	"github.com/Hack4Impact-UMD/professor/sandbox"
 )
 
-func WaitForPort(port int, timeout time.Duration) error {
+func WaitForPort(ctx context.Context, sb sandbox.Sandbox, port int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	url := fmt.Sprintf(":%d", port)
+	url := fmt.Sprintf("localhost:%d", port)
 
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", url, 100*time.Millisecond)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		cmd := sandbox.SandboxCmd("curl", url)
+		ctx, cancel := context.WithTimeout(ctx, 1000*time.Millisecond)
+		_, _, err := sb.Exec(ctx, &cmd)
+		cancel()
 		if err == nil {
-			conn.Close()
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)

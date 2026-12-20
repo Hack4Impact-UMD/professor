@@ -1,10 +1,15 @@
 package git
 
 import (
+	"context"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Hack4Impact-UMD/professor/sandbox"
+	"github.com/Hack4Impact-UMD/professor/sandbox/sandboxtest"
 	"github.com/joho/godotenv"
 )
 
@@ -15,13 +20,19 @@ func loadTestEnv(t *testing.T) {
 	}
 }
 
+func cloneSandbox(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	return sandboxtest.Docker(t, true)
+}
+
 func TestCloneRepo(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	repo := "Hack4Impact-UMD/professor"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), sb, repo, dest, ""); err != nil {
 		t.Error("Error when cloning:", err)
 		return
 	}
@@ -41,13 +52,24 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 		t.Skip("No GITHUB_PAT found in env")
 		return
 	}
+	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, os.Getenv("GITHUB_PAT")); err != nil {
+	pat := os.Getenv("GITHUB_PAT")
+	if err := CloneRepo(context.Background(), sb, repo, dest, pat); err != nil {
 		t.Error("Error when cloning:", err)
 		return
+	}
+
+	// The checkout is readable by untrusted code, so the PAT must not be saved in it.
+	gitConfig, err := os.ReadFile(filepath.Join(dest, ".git", "config"))
+	if err != nil {
+		t.Fatal("reading .git/config:", err)
+	}
+	if strings.Contains(string(gitConfig), pat) {
+		t.Error("PAT was persisted to .git/config")
 	}
 
 	files, err := os.ReadDir(dest)
@@ -60,11 +82,12 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 
 func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
-	if err := CloneRepo(repo, dest, "abc:abc"); err != nil {
+	if err := CloneRepo(context.Background(), sb, repo, dest, "abc:abc"); err != nil {
 		return
 	}
 
@@ -73,12 +96,25 @@ func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 
 func TestCloneRepoBadPath(t *testing.T) {
 	loadTestEnv(t)
+	sb := cloneSandbox(t)
 
 	dest := t.TempDir()
 
-	if err := CloneRepo("", dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), sb, "", dest, ""); err != nil {
 		return
 	}
 
 	t.Error("expected error when cloning with empty repo path")
+}
+
+func TestRepoURLHasNoCredentials(t *testing.T) {
+	if got := githubRepoUrl("org/repo"); got != "https://github.com/org/repo.git" {
+		t.Errorf("githubRepoUrl = %q", got)
+	}
+	if env := cloneAuthEnv("secret"); strings.Contains(env["GIT_CONFIG_VALUE_0"], "secret") {
+		t.Error("PAT should be base64-encoded in the auth header, not raw")
+	}
+	if env := cloneAuthEnv(""); env != nil {
+		t.Errorf("expected no auth env without a PAT, got %v", env)
+	}
 }

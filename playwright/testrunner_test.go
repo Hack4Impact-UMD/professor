@@ -1,16 +1,17 @@
 package playwright
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Hack4Impact-UMD/professor/sandbox/sandboxtest"
 	"github.com/Hack4Impact-UMD/professor/serve"
 	"github.com/Hack4Impact-UMD/professor/util"
 )
@@ -76,33 +77,37 @@ func (r *mockReporter) hasCall(call string) bool {
 }
 
 func TestRunPlaywrightTests(t *testing.T) {
-	if _, err := exec.LookPath("npx"); err != nil {
-		t.Skip("npx not available")
+	testDir, err := filepath.Abs("reporter")
+	if err != nil {
+		t.Fatalf("could not resolve reporter dir: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(testDir, "node_modules")); err != nil {
+		t.Skip("reporter deps not installed; run `pnpm install` in playwright/reporter")
+	}
+
+	// testDir is only mounted read-only, which checks nothing is written into it.
+	sb := sandboxtest.Docker(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 
 	// Serve a minimal page that the example spec tests against
 	distDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte(testIndexHTML), 0644); err != nil {
 		t.Fatalf("failed to write index.html: %v", err)
 	}
-	port, stop, err := serve.ServeAssessment(distDir)
+	port, stop, err := serve.ServeAssessment(ctx, sb, distDir)
 	if err != nil {
 		t.Fatalf("failed to start server: %v", err)
 	}
 	defer stop()
 
-	if err := util.WaitForPort(port, 5*time.Second); err != nil {
+	if err := util.WaitForPort(ctx, sb, port, 5*time.Second); err != nil {
 		t.Fatalf("file server did not respond: %v", err)
-	}
-
-	testDir, err := filepath.Abs("reporter")
-	if err != nil {
-		t.Fatalf("could not resolve reporter dir: %v", err)
 	}
 
 	rep := &mockReporter{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := RunPlaywrightTests("test-job", testDir, port, rep, logger); err != nil {
+	if err := RunPlaywrightTests(ctx, sb, os.TempDir(), t.TempDir(), "test-job", testDir, port, rep, logger); err != nil {
 		t.Fatalf("RunPlaywrightTests() error = %v", err)
 	}
 

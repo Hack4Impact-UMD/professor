@@ -66,9 +66,28 @@ func truncateLog(log string, maxBytes int) string {
 }
 
 func (r *FirestoreReporter) OnGradeStart(jobId string) {
+	// need to reset everything in case this is a retry
 	_ = r.updatePublicDoc(jobId, map[string]any{
-		"status":  db.StatusPending,
-		"updated": firestore.ServerTimestamp,
+		"status":            db.StatusPending,
+		"updated":           firestore.ServerTimestamp,
+		"score":             0,
+		"completedTests":    0,
+		"error":             firestore.Delete,
+		"errorStep":         firestore.Delete,
+		"completed":         firestore.Delete,
+		"cloneDurationMs":   firestore.Delete,
+		"installDurationMs": firestore.Delete,
+		"buildDurationMs":   firestore.Delete,
+		"testingDurationMs": firestore.Delete,
+		"suiteResults":      firestore.Delete,
+		"publicTests":       firestore.Delete,
+	})
+
+	_ = r.updateInternalDoc(jobId, map[string]any{
+		"error":      firestore.Delete,
+		"installLog": firestore.Delete,
+		"buildLog":   firestore.Delete,
+		"tests":      firestore.Delete,
 	})
 }
 

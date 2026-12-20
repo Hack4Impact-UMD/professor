@@ -10,6 +10,7 @@ import (
 	"cloud.google.com/go/firestore"
 	"github.com/Hack4Impact-UMD/professor/db"
 	"github.com/Hack4Impact-UMD/professor/firebase"
+	"github.com/Hack4Impact-UMD/professor/playwright"
 )
 
 func setupTest(t *testing.T) (context.Context, *firestore.Client, *FirestoreReporter) {
@@ -98,6 +99,54 @@ func TestFirestoreReporter(t *testing.T) {
 		reporter.OnGradeStart(jobId)
 
 		assertField(t, ctx, client, jobId, collectionPublic, "status", db.StatusPending)
+	})
+
+	t.Run("OnGradeStart clears a previous attempt's results", func(t *testing.T) {
+		_, err := client.Collection(collectionPublic).Doc(jobId).Set(ctx, map[string]any{
+			"status":         db.StatusFailed,
+			"error":          "stale",
+			"errorStep":      db.StatusTesting,
+			"score":          7,
+			"completedTests": 3,
+			"suiteResults":   map[string]any{"old": map[string]any{"passed": 3}},
+		}, firestore.MergeAll)
+		if err != nil {
+			t.Fatalf("seed public doc: %v", err)
+		}
+		_, err = client.Collection(collectionInternal).Doc(jobId).Set(ctx, map[string]any{
+			"error": "stale",
+			"tests": map[string]any{"old": map[string]any{}},
+		}, firestore.MergeAll)
+		if err != nil {
+			t.Fatalf("seed internal doc: %v", err)
+		}
+
+		reporter.OnGradeStart(jobId)
+
+		assertField(t, ctx, client, jobId, collectionPublic, "status", db.StatusPending)
+		pub, err := client.Collection(collectionPublic).Doc(jobId).Get(ctx)
+		if err != nil {
+			t.Fatalf("read public doc: %v", err)
+		}
+		for _, f := range []string{"error", "errorStep", "suiteResults"} {
+			if _, ok := pub.Data()[f]; ok {
+				t.Errorf("public field %q not cleared", f)
+			}
+		}
+		for _, f := range []string{"score", "completedTests"} {
+			if v := pub.Data()[f]; v != int64(0) {
+				t.Errorf("public field %q = %v, want 0", f, v)
+			}
+		}
+		internal, err := client.Collection(collectionInternal).Doc(jobId).Get(ctx)
+		if err != nil {
+			t.Fatalf("read internal doc: %v", err)
+		}
+		for _, f := range []string{"error", "tests"} {
+			if _, ok := internal.Data()[f]; ok {
+				t.Errorf("internal field %q not cleared", f)
+			}
+		}
 	})
 
 	t.Run("OnCloneStart updates status and stores testRepo", func(t *testing.T) {
@@ -196,7 +245,10 @@ func TestFirestoreReporter(t *testing.T) {
 	})
 
 	t.Run("OnTestingStart with no error updates status to testing", func(t *testing.T) {
-		reporter.OnTestingStart(jobId, []string{"suite1", "suite2"}, nil)
+		reporter.OnTestingStart(jobId, playwright.TestRepo{Suites: []playwright.TestSuite{
+			{Name: "suite1", Tests: []playwright.TestMeta{{Name: "test1", Points: 5, Public: true}}},
+			{Name: "suite2", Tests: []playwright.TestMeta{{Name: "test2", Points: 3}}},
+		}}, nil)
 
 		assertField(t, ctx, client, jobId, collectionPublic, "status", db.StatusTesting)
 	})
@@ -204,7 +256,7 @@ func TestFirestoreReporter(t *testing.T) {
 	t.Run("OnTestingStart with error marks job as failed", func(t *testing.T) {
 		testErr := errors.New("failed to discover tests")
 
-		reporter.OnTestingStart(jobId, nil, testErr)
+		reporter.OnTestingStart(jobId, playwright.TestRepo{}, testErr)
 
 		assertField(t, ctx, client, jobId, collectionPublic, "status", db.StatusFailed)
 		assertField(t, ctx, client, jobId, collectionPublic, "error", testErr.Error())
