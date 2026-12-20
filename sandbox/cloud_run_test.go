@@ -126,6 +126,7 @@ func TestBuildExecArgs(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		sb       *CloudRunSandbox
 		cmd      SandboxCommand
 		execID   string
 		wantRest []string
@@ -165,9 +166,30 @@ func TestBuildExecArgs(t *testing.T) {
 			wantRest: []string{"exec", "--stdin=false", "sb-1", "--", "ls"},
 			wantEnv:  []string{execIDEnv + "=abc123"},
 		},
+		{
+			name: "sandbox home overrides the command's HOME",
+			sb:   &CloudRunSandbox{Name: "sb-1", Dir: "/workspace", Home: "/workspace/home"},
+			cmd: SandboxCommand{
+				Args: []string{"env"},
+				Env:  map[string]string{"HOME": "/home/professor", "CI": "1"},
+			},
+			wantRest: []string{"exec", "--stdin=false", "sb-1", "--", "env"},
+			wantEnv:  []string{"CI=1", "HOME=/workspace/home"},
+		},
+		{
+			name:     "sandbox home is set when the command has no env",
+			sb:       &CloudRunSandbox{Name: "sb-1", Dir: "/workspace", Home: "/workspace/home"},
+			cmd:      SandboxCommand{Args: []string{"ls"}},
+			wantRest: []string{"exec", "--stdin=false", "sb-1", "--", "ls"},
+			wantEnv:  []string{"HOME=/workspace/home"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			sb := sb
+			if tt.sb != nil {
+				sb = tt.sb
+			}
 			args := buildExecArgs(sb, &tt.cmd, tt.execID)
 
 			// Only parse flags before "--"; everything after is the user's command.

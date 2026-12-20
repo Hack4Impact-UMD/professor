@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 )
 
@@ -15,6 +16,9 @@ type CloudRunSandbox struct {
 	Mounts []MountPoint
 	Net    bool
 	Env    map[string]string
+	// Home overrides HOME for every exec. Commands forward the service's own
+	// HOME, which the sandbox's user can't access.
+	Home string
 }
 
 var _ Sandbox = &CloudRunSandbox{}
@@ -52,7 +56,14 @@ func buildExecArgs(s *CloudRunSandbox, cmd *SandboxCommand, execID string) []str
 	if execID != "" {
 		args = append(args, "--env", fmt.Sprintf("%v=%v", execIDEnv, execID))
 	}
-	for k, v := range cmd.Env {
+	env := maps.Clone(cmd.Env)
+	if s.Home != "" {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["HOME"] = s.Home
+	}
+	for k, v := range env {
 		args = append(args, "--env", fmt.Sprintf("%v=%v", k, v))
 	}
 	args = append(args, s.Name, "--")

@@ -23,6 +23,7 @@ type workspace struct {
 	AssessmentDir string
 	TestDir       string
 	OutputDir     string
+	HomeDir       string
 }
 
 func newWorkspace(assessmentDir string, testDir string) (workspace, error) {
@@ -30,8 +31,8 @@ func newWorkspace(assessmentDir string, testDir string) (workspace, error) {
 	if err != nil {
 		return workspace{}, err
 	}
-	w := workspace{Root: root, AssessmentDir: assessmentDir, TestDir: testDir, OutputDir: filepath.Join(root, "output")}
-	toCreate := []string{w.OutputDir}
+	w := workspace{Root: root, AssessmentDir: assessmentDir, TestDir: testDir, OutputDir: filepath.Join(root, "output"), HomeDir: filepath.Join(root, "home")}
+	toCreate := []string{w.OutputDir, w.HomeDir}
 	if w.AssessmentDir == "" {
 		w.AssessmentDir = filepath.Join(root, "assessment")
 		toCreate = append(toCreate, w.AssessmentDir)
@@ -63,6 +64,7 @@ func (w workspace) noEgressMounts() []sandbox.MountPoint {
 		{SourcePath: w.TestDir, DestPath: w.TestDir, ReadOnly: true},
 		{SourcePath: w.AssessmentDir, DestPath: w.AssessmentDir},
 		{SourcePath: w.OutputDir, DestPath: w.OutputDir},
+		{SourcePath: w.HomeDir, DestPath: w.HomeDir},
 	}
 }
 
@@ -155,6 +157,8 @@ func createCloudRunSandboxes(name string, w workspace) (sandbox.CloudRunSandbox,
 
 	crSandboxEgress.Env = map[string]string{"PATH": sandboxPath}
 	crSandboxNoEgress.Env = map[string]string{"PATH": sandboxPath}
+	crSandboxEgress.Home = w.HomeDir
+	crSandboxNoEgress.Home = w.HomeDir
 
 	return crSandboxEgress, crSandboxNoEgress
 }
