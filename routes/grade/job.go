@@ -299,12 +299,6 @@ func installDeps(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, 
 }
 
 func grade(ctx context.Context, sbs sandboxes, jobId string, w workspace, reporter playwright.GradingJobReporter, logger *slog.Logger) error {
-	// TEMPORARY
-	probeOut, probeErrOut, probeErr := sbs.Build.Exec(ctx, &sandbox.SandboxCommand{
-		Args: []string{"sh", "-c", `echo "--- ls -la /tmp"; ls -la /tmp; echo "--- ls -la $1"; ls -la "$1"`, "sh", w.TestDir},
-	})
-	logger.Info("build sandbox /tmp probe", "jobId", jobId, "testDir", w.TestDir, "stdout", string(probeOut), "stderr", string(probeErrOut), "err", probeErr)
-
 	logger.Info("building assessment", "jobId", jobId)
 	reporter.OnBuildStart(jobId)
 	buildOut, err := builder.BuildAssessment(ctx, sbs.Build, w.AssessmentDir, buildAssessmentDir, w.TestDir)
