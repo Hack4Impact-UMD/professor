@@ -60,23 +60,25 @@ func InstallDeps(ctx context.Context, sb sandbox.Sandbox, repoDir string) (strin
 //		return runBuildCommand(ctx, sb, repoDir, util.SandboxedCommandEnv(), "pnpm", "add", "-D", "--ignore-scripts", "tailwindcss", "@tailwindcss/vite")
 //	}
 
-func BuildAssessment(ctx context.Context, sb sandbox.Sandbox, assessmentDir string, testDir string) (string, error) {
-	configNote, err := applyTrustedBuildConfig(assessmentDir, testDir)
+// hostAssessmentDir and sandboxAssessmentDir are the same directory as seen by
+// the host and by sb, which may mount it elsewhere.
+func BuildAssessment(ctx context.Context, sb sandbox.Sandbox, hostAssessmentDir string, sandboxAssessmentDir string, testDir string) (string, error) {
+	configNote, err := applyTrustedBuildConfig(hostAssessmentDir, testDir)
 	if err != nil {
 		return configNote, err
 	}
 
-	binDir := filepath.Join(assessmentDir, "node_modules", ".bin")
+	binDir := filepath.Join(sandboxAssessmentDir, "node_modules", ".bin")
 
 	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 
-	tscOut, err := runBuildCommand(ctx, sb, assessmentDir, util.SandboxedEnv(), filepath.Join(binDir, "tsc"), "-b")
+	tscOut, err := runBuildCommand(ctx, sb, sandboxAssessmentDir, util.SandboxedEnv(), filepath.Join(binDir, "tsc"), "-b")
 	if err != nil {
 		return configNote + tscOut, err
 	}
 
-	viteOut, err := runBuildCommand(ctx, sb, assessmentDir, util.SandboxedEnv(), filepath.Join(binDir, "vite"), "build")
+	viteOut, err := runBuildCommand(ctx, sb, sandboxAssessmentDir, util.SandboxedEnv(), filepath.Join(binDir, "vite"), "build")
 
 	out := configNote + tscOut + viteOut
 

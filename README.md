@@ -13,7 +13,40 @@ Professor is integrated as a grading worker for the [Hack4Impact-UMD Application
 
 Professor uses sandboxes to securely execute untrusted assessment code. When run in GCP Cloud Run, professor uses [Cloud Run Sandboxes](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes) for cloning repos, installing dependencies, building assessments, and running tests. When run locally, professor uses a docker container running on your machine. In both cases, the sandboxes limit file system and network access for greater security when executing assessment code. A sandbox can only read and write to parts of its own working directory depending on the current grading step. For example, build and test steps can't write to the cloned test repo.
 
-Note that the sandbox used for building submissions and running tests does not allow network egress. This is intentional to prevent untrusted code from accessing external services. When writing tests, you should always intercept and mock network requests instead of relying on real services. Network requests to services running inside the container are fine (like a backend API running inside the container on `localhost`).
+Each grading job uses three sandboxes: **fetch** (clone and install, with network egress), **build** (`tsc -b` and `vite build`), and **test** (serve the build and run Playwright). On Cloud Run, the service container's filesystem looks like this:
+
+```
+/                              service container root
+├── app/professor              grading server binary
+├── usr/local/                 node, pnpm
+├── ms-playwright/             headless Chromium
+├── opt/build-rootfs/          copy of node:24-slim; the build sandbox's root
+│   └── workspace/
+│       ├── assessment/        build mounts sandbox-XXXX/assessment here
+│       └── home/              build mounts sandbox-XXXX/build-home here
+└── tmp/
+    └── sandbox-XXXX/          workspace root, one per job
+        ├── assessment/        cloned submission
+        ├── tests/             cloned test repo
+        ├── output/            Playwright results
+        ├── home/              HOME for fetch and test
+        └── build-home/        HOME for build
+```
+
+| Path                          | fetch | build      | test |
+| ----------------------------- | ----- | ---------- | ---- |
+| `/` (service container root)  | ro    | not visible | ro  |
+| `/opt/build-rootfs`           | ro    | ro, as `/` | ro   |
+| `sandbox-XXXX/` (and anything not listed below) | rw | not visible | ro |
+| `assessment/`                 | rw    | rw, at `/workspace/assessment` | rw |
+| `tests/`                      | rw    | not visible | ro  |
+| `output/`                     | rw    | not visible | rw  |
+| `home/`                       | rw    | not visible | rw  |
+| `build-home/`                 | rw    | rw, at `/workspace/home` | ro |
+| Network egress                | yes   | no         | no   |
+
+
+Note that the build and test sandboxes do not allow network egress. This is intentional to prevent untrusted code from accessing external services. When writing tests, you should always intercept and mock network requests instead of relying on real services. Network requests to services running inside the container are fine (like a backend API running inside the container on `localhost`).
 
 Keep in mind that the test step has read access to the cloned test repo. This means untrusted code could potentially attempt to exfiltrate private tests if it can find the appropriate test directory. To prevent this, ensure that stdout/stderr output from untrusted code is not surfaced to applicants. This is mainly a concern if you plan to run Vitest unit tests, not Playwright tests. Silencing logs `vitest.config.ts` should be sufficient.
 
