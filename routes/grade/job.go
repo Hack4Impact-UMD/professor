@@ -59,9 +59,6 @@ func (w workspace) fetchMounts() []sandbox.MountPoint {
 	}
 }
 
-// The build runs student-controlled binaries, so it must not see the test repo.
-// It gets its own home so it can't plant files (e.g. ~/.node_modules) that the
-// test sandbox would pick up.
 func (w workspace) buildMounts() []sandbox.MountPoint {
 	return []sandbox.MountPoint{
 		{SourcePath: w.AssessmentDir, DestPath: buildAssessmentDir},
@@ -176,8 +173,6 @@ func createDockerSandboxes(name string, w workspace) sandboxes {
 // use a restricted root fs for the build sandbox so it can't read tests
 const buildRootFS = "/opt/build-rootfs"
 
-// Mount points that already exist in buildRootFS (made by the Dockerfile), so
-// the read-only root never needs a directory created at sandbox start.
 const (
 	buildAssessmentDir = "/workspace/assessment"
 	buildHomeDir       = "/workspace/home"
