@@ -48,7 +48,7 @@ func InstallDeps(ctx context.Context, sb sandbox.Sandbox, repoDir string) (strin
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 
-	out, err := runBuildCommand(ctx, sb, repoDir, util.SandboxedCommandEnv(), "pnpm", "install", "--ignore-scripts")
+	out, err := runBuildCommand(ctx, sb, repoDir, util.SandboxedCommandEnv(), "pnpm", "install", "--ignore-scripts", "--ignore-pnpmfile")
 	if err != nil {
 		return out, err
 	}

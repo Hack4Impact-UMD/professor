@@ -6,9 +6,11 @@ Professor is integrated as a grading worker for the [Hack4Impact-UMD Application
 
 ## Sandboxing
 
-Professor uses sandboxes to securely execute untrusted assessment code. When run in GCP Cloud Run, professor uses [Cloud Run Sandboxes](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes) for cloning repos, installing dependencies, building assessments, and running playwright tests. When run locally, a docker container is be used. In both cases, the sandboxes limit file system and network access for greater security when executing assessment code. A sandbox can only read and write to its own working directory.
+Professor uses sandboxes to securely execute untrusted assessment code. When run in GCP Cloud Run, professor uses [Cloud Run Sandboxes](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes) for cloning repos, installing dependencies, building assessments, and running playwright tests. When run locally, a docker container is be used. In both cases, the sandboxes limit file system and network access for greater security when executing assessment code. A sandbox can only read and write to in parts of its own working directory depending on the current grading step. For example, build and test steps can't write to the cloned test repo.
 
-Note that the sandbox used for building submissions and running tests against them does not allow network egress. This is intentional to prevent untrusted code from accessing external services. When writing tests, you should always intercept and mock network requests instead of relying on real services. Network requests to services running inside the container are fine (like a backend API running inside the container on `localhost`).
+Note that the sandbox used for building submissions and running tests does not allow network egress. This is intentional to prevent untrusted code from accessing external services. When writing tests, you should always intercept and mock network requests instead of relying on real services. Network requests to services running inside the container are fine (like a backend API running inside the container on `localhost`).
+
+Keep in mind that the test step has read access to the cloned test repo. This means untrusted code could potentially attempt to exfiltrate private tests if it can find the test appropriate directory. To prevent this, ensure that stdout/stderr output from untrusted code is not surfaced to applicants. This is mainly a concern for vitest unit tests, not playwright tests.
 
 ## CLI Usage
 
