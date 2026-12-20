@@ -51,6 +51,7 @@ RUN npx playwright@1.61.1 install --with-deps --only-shell chromium \
     && chmod -R a+rX /ms-playwright \
     && npm cache clean --force
 
+# TODO: maybe we could accomplish this with a bind mount on the build snadbox instead?
 # Root filesystem for the build sandbox (see buildRootFS in routes/grade/job.go):
 # the default sandbox root exposes this container's /tmp, which holds the test repo.
 COPY --from=node-source / /opt/build-rootfs
