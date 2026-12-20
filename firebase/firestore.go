@@ -21,6 +21,19 @@ func UpdateDoc(client *firestore.Client, collection, docId string, data map[stri
 	return err
 }
 
+func ReplaceDocFields(client *firestore.Client, collection, docId string, data map[string]any) error {
+	paths := make([]firestore.FieldPath, 0, len(data))
+	for k := range data {
+		paths = append(paths, firestore.FieldPath{k})
+	}
+	ctx := context.Background()
+	_, err := client.Collection(collection).Doc(docId).Set(ctx, data, firestore.Merge(paths...))
+	if err != nil {
+		slog.Error("failed to replace firestore document fields", "collection", collection, "docId", docId, "err", err)
+	}
+	return err
+}
+
 func UpdateDocFields(client *firestore.Client, collection, docId string, updates []firestore.Update) error {
 	ctx := context.Background()
 	_, err := client.Collection(collection).Doc(docId).Update(ctx, updates)
