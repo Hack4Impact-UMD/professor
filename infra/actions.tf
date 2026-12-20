@@ -113,6 +113,13 @@ resource "google_project_iam_member" "github_actions_terraform_project_iam_admin
   member  = "serviceAccount:${google_service_account.github_actions.email}"
 }
 
+// Cloud Run LROs are project/location resources, so the service-scoped grant above can't poll them.
+resource "google_project_iam_member" "github_actions_terraform_run_admin" {
+  project = local.project_id
+  role    = "roles/run.admin"
+  member  = "serviceAccount:${google_service_account.github_actions.email}"
+}
+
 resource "google_project_iam_member" "github_actions_terraform_secret_manager_admin" {
   project = local.project_id
   role    = "roles/secretmanager.admin"
