@@ -79,6 +79,33 @@ func TestInstallDeps_IgnoresScripts(t *testing.T) {
 	}
 }
 
+func TestInstallDeps_IgnoresPnpmfile(t *testing.T) {
+	sb := sandboxtest.Docker(t, true)
+
+	dir := t.TempDir()
+	pkg := `{"name": "malicious-submission", "version": "1.0.0"}`
+	hook := `require('fs').writeFileSync(require('path').join(__dirname, 'PWNED'), '1');
+module.exports = { hooks: {} };
+`
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkg), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".pnpmfile.cjs"), []byte(hook), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := InstallDeps(context.Background(), sb, dir)
+	if err != nil {
+		t.Fatalf("InstallDeps failed: %v\noutput:\n%s", err, out)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "PWNED")); err == nil {
+		t.Fatal(".pnpmfile.cjs executed despite --ignore-pnpmfile (PWNED marker was created)")
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("unexpected error checking marker: %v", err)
+	}
+}
+
 // overlayDir must copy trusted config over the submission's own files.
 func TestOverlayDir(t *testing.T) {
 	src := t.TempDir()

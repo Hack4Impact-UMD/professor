@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,5 +128,65 @@ func TestServeAssessmentInvalidDir(t *testing.T) {
 	}
 	if status != http.StatusNotFound {
 		t.Errorf("status = %d, want %d for missing dir", status, http.StatusNotFound)
+	}
+}
+
+func TestAssessmentHandlerBlocksSymlinkEscape(t *testing.T) {
+	secretDir := t.TempDir()
+	secret := "PRIVATE TEST SPEC"
+	secretPath := filepath.Join(secretDir, "spec.ts")
+	if err := os.WriteFile(secretPath, []byte(secret), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	dist := t.TempDir()
+	index := "<html>app</html>"
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte(index), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "app.js"), []byte("js"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretPath, filepath.Join(dist, "abs")); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(dist, secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, filepath.Join(dist, "rel")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, filepath.Join(dist, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("app.js", filepath.Join(dist, "inside")); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, root, err := newAssessmentHandler(dist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	get := func(path string) (int, string) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code, rec.Body.String()
+	}
+
+	for _, path := range []string{"/abs", "/rel", "/dir/spec.ts", "/dir/"} {
+		code, body := get(path)
+		if strings.Contains(body, secret) || strings.Contains(body, "spec.ts") {
+			t.Errorf("GET %s leaked outside dist: status %d, body %q", path, code, body)
+		}
+	}
+
+	if code, body := get("/inside"); code != http.StatusOK || body != "js" {
+		t.Errorf("GET /inside: status %d, body %q; symlinks within dist should still work", code, body)
+	}
+	if code, body := get("/client/route"); code != http.StatusOK || body != index {
+		t.Errorf("GET /client/route: status %d, body %q; want SPA fallback", code, body)
 	}
 }

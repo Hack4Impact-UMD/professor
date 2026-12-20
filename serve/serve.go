@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -21,7 +22,7 @@ type spaFS struct {
 func (s spaFS) Open(name string) (http.File, error) {
 	f, err := s.fs.Open(name)
 
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return s.fs.Open("index.html")
 	}
 
@@ -76,11 +77,24 @@ func ServeAssessment(ctx context.Context, sb sandbox.Sandbox, distDir string) (i
 	return -1, func() {}, errors.New("serve-static exited without reporting a port")
 }
 
+func newAssessmentHandler(distDir string) (http.Handler, *os.Root, error) {
+	root, err := os.OpenRoot(distDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return http.FileServer(spaFS{http.FS(root.FS())}), root, nil
+}
+
 func ServeAssessmentBlocking(port int, distDir string) error {
+	handler, root, err := newAssessmentHandler(distDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
 	server := &http.Server{
 		Addr:    fmt.Sprintf(":%d", port),
-		Handler: http.FileServer(spaFS{http.Dir(distDir)}),
+		Handler: handler,
 	}
-	err := server.ListenAndServe()
-	return err
+	return server.ListenAndServe()
 }
