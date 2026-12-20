@@ -65,6 +65,11 @@ func TestBuildStartArgs(t *testing.T) {
 			wantRest: []string{"run", "--detach", "--stdin=false", "-w", "/workspace", "sb-1"},
 		},
 		{
+			name:     "rootfs",
+			sb:       CloudRunSandbox{Name: "sb-1", Dir: "/workspace", RootFS: "/opt/rootfs"},
+			wantRest: []string{"run", "--detach", "--stdin=false", "-w", "/workspace", "--rootfs", "/opt/rootfs", "sb-1"},
+		},
+		{
 			name: "mounts keep their order",
 			sb: CloudRunSandbox{
 				Name: "sb-1",

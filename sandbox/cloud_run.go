@@ -16,9 +16,8 @@ type CloudRunSandbox struct {
 	Mounts []MountPoint
 	Net    bool
 	Env    map[string]string
-	// Home overrides HOME for every exec. Commands forward the service's own
-	// HOME, which the sandbox's user can't access.
-	Home string
+	Home   string
+	RootFS string
 }
 
 var _ Sandbox = &CloudRunSandbox{}
@@ -34,6 +33,9 @@ func buildStartArgs(s *CloudRunSandbox) []string {
 		"run", "--detach", "--stdin=false", "-w", s.Dir,
 	}
 
+	if s.RootFS != "" {
+		args = append(args, "--rootfs", s.RootFS)
+	}
 	args = append(args, mountArgs...)
 	for k, v := range s.Env {
 		args = append(args, "-e", fmt.Sprintf("%v=%v", k, v))

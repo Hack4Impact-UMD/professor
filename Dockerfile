@@ -51,6 +51,11 @@ RUN npx playwright@1.61.1 install --with-deps --only-shell chromium \
     && chmod -R a+rX /ms-playwright \
     && npm cache clean --force
 
+# Root filesystem for the build sandbox (see buildRootFS in routes/grade/job.go):
+# the default sandbox root exposes this container's /tmp, which holds the test repo.
+COPY --from=node-source / /opt/build-rootfs
+RUN mkdir -p /opt/build-rootfs/workspace/assessment /opt/build-rootfs/workspace/home
+
 WORKDIR /app
 
 # copy image to production and run binary
