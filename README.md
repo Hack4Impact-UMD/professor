@@ -5,7 +5,7 @@
 
 ---
 
-A flexible, secure, and performant autograder for technical assessments. Professor runs sandboxed tests against assessment submissions and reports results to Firestore (when run as a grading worker) or the terminal (when run locally). If you are a new maintainer, make sure to read the [Maintenance](/#Maintenance) section below.
+A flexible, secure, and performant autograder for technical assessments. Professor runs sandboxed tests against assessment submissions and reports results to Firestore (when run as a grading worker) or the terminal (when run locally). If you are a new maintainer, make sure to read the [Maintenance](#maintenance) section below.
 
 Professor is integrated as a grading worker for the [Hack4Impact-UMD Application Portal](https://apply.umd.hack4impact.org).
 
