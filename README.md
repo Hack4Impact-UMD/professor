@@ -100,4 +100,4 @@ This token is used both by Professor and the App Portal's scheduled Cloud Functi
 
 ### Point of Contact
 
-Ramy Kaddouri: contact via Slack or the email/phone listed on Slack profile
+[Ramy Kaddouri](https://github.com/rk234): contact via Slack or the email/phone listed on Slack profile
