@@ -68,7 +68,7 @@ func cloneEnv(pat string) []string {
 	return out
 }
 
-// dest itself must survive: it is already bind-mounted into running sandboxes.
+// keeps dir but clears contents
 func clearDir(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -86,12 +86,11 @@ func runClone(ctx context.Context, repo string, dest string, pat string) (stderr
 	ctx, cancel := context.WithTimeout(ctx, cloneTimeout)
 	defer cancel()
 
-	// The repo is untrusted and this runs outside the sandbox, so hooks,
-	// templates and submodules are disabled.
+	// disable hooks, submodules, templates
 	c := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull,
 		"clone", "--template=", "--no-recurse-submodules", "--depth", "1", "--", repo, dest)
 	c.Env = cloneEnv(pat)
-	// Kill the whole group: git's HTTP helper would otherwise outlive it.
+
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	c.WaitDelay = 5 * time.Second
@@ -105,11 +104,6 @@ func runClone(ctx context.Context, repo string, dest string, pat string) (stderr
 	return redactPAT(buf.String(), pat), err
 }
 
-// CloneRepo runs git in the service container because connections to GitHub from
-// Cloud Run sandboxes can stall, and the sandbox CLI logs its arguments, which
-// would include the PAT.
-//
-// The git trace is only logged, never returned: errors reach the public job doc.
 func CloneRepo(ctx context.Context, repoPath string, dest string, pat string, logger *slog.Logger) error {
 	repo := githubRepoUrl(repoPath)
 
