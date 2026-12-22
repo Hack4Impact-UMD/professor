@@ -94,6 +94,14 @@ func cloneWithSizeCheck(ctx context.Context, sb sandbox.Sandbox, path string, de
 	return git.CloneRepo(ctx, sb, path, dest, pat)
 }
 
+func cloneStderr(err error) string {
+	var cloneErr *git.CloneError
+	if errors.As(err, &cloneErr) {
+		return cloneErr.Stderr
+	}
+	return ""
+}
+
 func cloneRepos(ctx context.Context, sb sandbox.Sandbox, w workspace, jobId string, assessmentRepoPath string, testRepoPath string, logger *slog.Logger) error {
 	pat := os.Getenv("GITHUB_PAT")
 
@@ -103,14 +111,14 @@ func cloneRepos(ctx context.Context, sb sandbox.Sandbox, w workspace, jobId stri
 
 	wg.Go(func() error {
 		if err := cloneWithSizeCheck(ctx, sb, assessmentRepoPath, w.AssessmentDir, pat); err != nil {
-			logger.Error("assessment clone failed", "jobId", jobId, "repo", assessmentRepoPath, "err", err)
+			logger.Error("assessment clone failed", "jobId", jobId, "repo", assessmentRepoPath, "err", err, "stderr", cloneStderr(err))
 			return err
 		}
 		return nil
 	})
 	wg.Go(func() error {
 		if err := cloneWithSizeCheck(ctx, sb, testRepoPath, w.TestDir, pat); err != nil {
-			logger.Error("test repo clone failed", "jobId", jobId, "repo", testRepoPath, "err", err)
+			logger.Error("test repo clone failed", "jobId", jobId, "repo", testRepoPath, "err", err, "stderr", cloneStderr(err))
 			return err
 		}
 		return nil

@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -116,5 +117,32 @@ func TestRepoURLHasNoCredentials(t *testing.T) {
 	}
 	if env := cloneAuthEnv(""); env != nil {
 		t.Errorf("expected no auth env without a PAT, got %v", env)
+	}
+}
+
+type failingSandbox struct {
+	sandbox.Sandbox
+	stderr string
+}
+
+func (s failingSandbox) Exec(context.Context, *sandbox.SandboxCommand) ([]byte, []byte, error) {
+	return nil, []byte(s.stderr), errors.New("exit status 1")
+}
+
+func TestCloneErrorKeepsRedactedStderrOutOfMessage(t *testing.T) {
+	const pat = "secret-pat"
+	sb := failingSandbox{stderr: "connect timed out " + pat + " " + encodeCreds(pat)}
+
+	err := CloneRepo(context.Background(), sb, "org/repo", "/dest", pat)
+
+	var cloneErr *CloneError
+	if !errors.As(err, &cloneErr) {
+		t.Fatalf("expected a CloneError, got %v", err)
+	}
+	if err.Error() != "exit status 1" {
+		t.Errorf("stderr leaked into the error message: %q", err)
+	}
+	if want := "connect timed out <redacted> <redacted>"; cloneErr.Stderr != want {
+		t.Errorf("Stderr = %q, want %q", cloneErr.Stderr, want)
 	}
 }
