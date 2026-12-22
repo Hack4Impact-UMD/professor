@@ -80,7 +80,7 @@ const MAX_REPO_SIZE_MB = 10
 
 const sandboxDestroyTimeout = time.Minute
 
-func cloneWithSizeCheck(ctx context.Context, sb sandbox.Sandbox, path string, dest string, pat string) error {
+func cloneWithSizeCheck(ctx context.Context, path string, dest string, pat string, logger *slog.Logger) error {
 	size, err := git.GetRepoSizeKB(path)
 
 	if err != nil {
@@ -91,18 +91,10 @@ func cloneWithSizeCheck(ctx context.Context, sb sandbox.Sandbox, path string, de
 		return errors.New("repo too large")
 	}
 
-	return git.CloneRepo(ctx, sb, path, dest, pat)
+	return git.CloneRepo(ctx, path, dest, pat, logger)
 }
 
-func cloneStderr(err error) string {
-	var cloneErr *git.CloneError
-	if errors.As(err, &cloneErr) {
-		return cloneErr.Stderr
-	}
-	return ""
-}
-
-func cloneRepos(ctx context.Context, sb sandbox.Sandbox, w workspace, jobId string, assessmentRepoPath string, testRepoPath string, logger *slog.Logger) error {
+func cloneRepos(ctx context.Context, w workspace, jobId string, assessmentRepoPath string, testRepoPath string, logger *slog.Logger) error {
 	pat := os.Getenv("GITHUB_PAT")
 
 	wg := errgroup.Group{}
@@ -110,15 +102,15 @@ func cloneRepos(ctx context.Context, sb sandbox.Sandbox, w workspace, jobId stri
 	logger.Info("cloning repos", "jobId", jobId, "assessmentRepo", assessmentRepoPath, "testRepo", testRepoPath, "assessmentDir", w.AssessmentDir, "testDir", w.TestDir)
 
 	wg.Go(func() error {
-		if err := cloneWithSizeCheck(ctx, sb, assessmentRepoPath, w.AssessmentDir, pat); err != nil {
-			logger.Error("assessment clone failed", "jobId", jobId, "repo", assessmentRepoPath, "err", err, "stderr", cloneStderr(err))
+		if err := cloneWithSizeCheck(ctx, assessmentRepoPath, w.AssessmentDir, pat, logger.With("jobId", jobId)); err != nil {
+			logger.Error("assessment clone failed", "jobId", jobId, "repo", assessmentRepoPath, "err", err)
 			return err
 		}
 		return nil
 	})
 	wg.Go(func() error {
-		if err := cloneWithSizeCheck(ctx, sb, testRepoPath, w.TestDir, pat); err != nil {
-			logger.Error("test repo clone failed", "jobId", jobId, "repo", testRepoPath, "err", err, "stderr", cloneStderr(err))
+		if err := cloneWithSizeCheck(ctx, testRepoPath, w.TestDir, pat, logger.With("jobId", jobId)); err != nil {
+			logger.Error("test repo clone failed", "jobId", jobId, "repo", testRepoPath, "err", err)
 			return err
 		}
 		return nil
@@ -156,7 +148,7 @@ func startSandboxes(ctx context.Context, logger *slog.Logger, sbs ...sandbox.San
 }
 
 type sandboxes struct {
-	Fetch sandbox.Sandbox // clone + install, with egress
+	Fetch sandbox.Sandbox // install, with egress
 	Build sandbox.Sandbox
 	Test  sandbox.Sandbox // serve + playwright
 }
@@ -266,7 +258,7 @@ func RunGradingJob(ctx context.Context, jobId string, assessmentRepoPath string,
 	defer destroy()
 
 	reporter.OnCloneStart(jobId, assessmentRepoPath, testRepoPath)
-	err = cloneRepos(ctx, sbs.Fetch, w, jobId, assessmentRepoPath, testRepoPath, logger)
+	err = cloneRepos(ctx, w, jobId, assessmentRepoPath, testRepoPath, logger)
 	reporter.OnCloneEnd(jobId, assessmentRepoPath, testRepoPath, err)
 	if err != nil {
 		return err

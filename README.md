@@ -11,9 +11,11 @@ Professor is integrated as a grading worker for the [Hack4Impact-UMD Application
 
 ## Sandboxing
 
-Professor uses sandboxes to securely execute untrusted assessment code. When run in GCP Cloud Run, professor uses [Cloud Run Sandboxes](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes) for cloning repos, installing dependencies, building assessments, and running tests. When run locally, professor uses a docker container running on your machine. In both cases, the sandboxes limit file system and network access for greater security when executing assessment code. A sandbox can only read and write to parts of its own working directory depending on the current grading step. For example, build and test steps can't write to the cloned test repo.
+Professor uses sandboxes to securely execute untrusted assessment code. When run in GCP Cloud Run, professor uses [Cloud Run Sandboxes](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes) for installing dependencies, building assessments, and running tests. When run locally, professor uses a docker container running on your machine. In both cases, the sandboxes limit file system and network access for greater security when executing assessment code. A sandbox can only read and write to parts of its own working directory depending on the current grading step. For example, build and test steps can't write to the cloned test repo.
 
-Each grading job uses three sandboxes: **fetch** (clone and install, with network egress), **build** (`tsc -b` and `vite build`), and **test** (serve the build and run Playwright). On Cloud Run, the service container's filesystem looks like this:
+Each grading job uses three sandboxes: **fetch** (install, with network egress), **build** (`tsc -b` and `vite build`), and **test** (serve the build and run Playwright). Repos are cloned by the service container itself, not in a sandbox, with git hooks, templates, and submodules disabled. Connections to GitHub from Cloud Run sandboxes can stall, and the sandbox CLI logs its arguments, which would expose the GitHub token.
+
+On Cloud Run, the service container's filesystem looks like this:
 
 ```
 /                              service container root

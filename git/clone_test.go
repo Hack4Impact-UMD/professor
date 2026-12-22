@@ -1,39 +1,37 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/Hack4Impact-UMD/professor/sandbox"
-	"github.com/Hack4Impact-UMD/professor/sandbox/sandboxtest"
 	"github.com/joho/godotenv"
 )
 
 func loadTestEnv(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping network test in -short mode")
+	}
 	if err := godotenv.Load("../.env.test"); err != nil {
 		log.Fatal("Could not load test env!")
 	}
 }
 
-func cloneSandbox(t *testing.T) sandbox.Sandbox {
-	t.Helper()
-	return sandboxtest.Docker(t, true)
-}
-
 func TestCloneRepo(t *testing.T) {
 	loadTestEnv(t)
-	sb := cloneSandbox(t)
 
 	repo := "Hack4Impact-UMD/professor"
 	dest := t.TempDir()
 
-	if err := CloneRepo(context.Background(), sb, repo, dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), repo, dest, "", slog.Default()); err != nil {
 		t.Error("Error when cloning:", err)
 		return
 	}
@@ -53,13 +51,12 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 		t.Skip("No GITHUB_PAT found in env")
 		return
 	}
-	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
 	pat := os.Getenv("GITHUB_PAT")
-	if err := CloneRepo(context.Background(), sb, repo, dest, pat); err != nil {
+	if err := CloneRepo(context.Background(), repo, dest, pat, slog.Default()); err != nil {
 		t.Error("Error when cloning:", err)
 		return
 	}
@@ -83,12 +80,11 @@ func TestCloneRepoPrivateWithPAT(t *testing.T) {
 
 func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 	loadTestEnv(t)
-	sb := cloneSandbox(t)
 
 	repo := "rk234/RamyKaddouri-h4i-assessment-Spring25"
 	dest := t.TempDir()
 
-	if err := CloneRepo(context.Background(), sb, repo, dest, "abc:abc"); err != nil {
+	if err := CloneRepo(context.Background(), repo, dest, "abc:abc", slog.Default()); err != nil {
 		return
 	}
 
@@ -97,11 +93,10 @@ func TestCloneRepoPrivateWithBadPAT(t *testing.T) {
 
 func TestCloneRepoBadPath(t *testing.T) {
 	loadTestEnv(t)
-	sb := cloneSandbox(t)
 
 	dest := t.TempDir()
 
-	if err := CloneRepo(context.Background(), sb, "", dest, ""); err != nil {
+	if err := CloneRepo(context.Background(), "", dest, "", slog.Default()); err != nil {
 		return
 	}
 
@@ -120,29 +115,84 @@ func TestRepoURLHasNoCredentials(t *testing.T) {
 	}
 }
 
-type failingSandbox struct {
-	sandbox.Sandbox
-	stderr string
+func fakeGit(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nfor dest; do :; done\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 }
 
-func (s failingSandbox) Exec(context.Context, *sandbox.SandboxCommand) ([]byte, []byte, error) {
-	return nil, []byte(s.stderr), errors.New("exit status 1")
+func TestCloneRetriesIntoSameEmptiedDir(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "failed-once")
+	fakeGit(t, `[ -e "$dest/partial" ] && exit 9
+if [ ! -e "`+state+`" ]; then touch "`+state+`" "$dest/partial"; exit 128; fi
+touch "$dest/ok"`)
+	dest := t.TempDir()
+	before, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CloneRepo(context.Background(), "org/repo", dest, "", slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Error("dest was replaced, which would detach sandbox mounts")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "ok")); err != nil {
+		t.Error("second attempt did not run:", err)
+	}
 }
 
-func TestCloneErrorKeepsRedactedStderrOutOfMessage(t *testing.T) {
+func TestCloneLogsRedactedTrace(t *testing.T) {
 	const pat = "secret-pat"
-	sb := failingSandbox{stderr: "connect timed out " + pat + " " + encodeCreds(pat)}
+	for name, exit := range map[string]string{"success": "0", "failure": "128"} {
+		t.Run(name, func(t *testing.T) {
+			fakeGit(t, `echo "trace-line secret-pat $GIT_CONFIG_VALUE_0" >&2; exit `+exit)
+			var logs bytes.Buffer
 
-	err := CloneRepo(context.Background(), sb, "org/repo", "/dest", pat)
+			err := CloneRepo(context.Background(), "org/repo", t.TempDir(), pat, slog.New(slog.NewJSONHandler(&logs, nil)))
 
-	var cloneErr *CloneError
-	if !errors.As(err, &cloneErr) {
-		t.Fatalf("expected a CloneError, got %v", err)
+			if (err != nil) != (exit != "0") {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), "trace-line") {
+				t.Error("trace leaked into the returned error")
+			}
+			if !strings.Contains(logs.String(), "trace-line") {
+				t.Error("trace was not logged")
+			}
+			if strings.Contains(logs.String(), pat) || strings.Contains(logs.String(), encodeCreds(pat)) {
+				t.Error("credentials were logged")
+			}
+		})
 	}
-	if err.Error() != "exit status 1" {
-		t.Errorf("stderr leaked into the error message: %q", err)
+}
+
+func TestCloneTimeoutKillsChildrenAndKeepsTrace(t *testing.T) {
+	old := cloneTimeout
+	cloneTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { cloneTimeout = old })
+	fakeGit(t, `echo stalled >&2; sleep 30 & wait`)
+	var logs bytes.Buffer
+
+	start := time.Now()
+	err := CloneRepo(context.Background(), "org/repo", t.TempDir(), "", slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expected a timeout, got %v", err)
 	}
-	if want := "connect timed out <redacted> <redacted>"; cloneErr.Stderr != want {
-		t.Errorf("Stderr = %q, want %q", cloneErr.Stderr, want)
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("child processes kept the clone alive for %v", elapsed)
+	}
+	if got := strings.Count(logs.String(), "stalled"); got != cloneAttempts {
+		t.Errorf("logged %d traces, want %d", got, cloneAttempts)
 	}
 }
